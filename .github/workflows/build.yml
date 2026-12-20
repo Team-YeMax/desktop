@@ -17,7 +17,7 @@ env:
 
 jobs:
   macos-universal:
-    name: macOS universal (DMG + portable zip)
+    name: macOS
     runs-on: macos-15
     steps:
       - name: Check out event commit (SHA-256)
@@ -106,7 +106,18 @@ jobs:
           }
       - run: cargo test --locked
       - run: cargo build --locked --release
-      - run: ./packaging/build-all.ps1 -RequireMsi
+      - name: Package Windows installers
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $bootstrapper = Join-Path $env:RUNNER_TEMP 'MicrosoftEdgeWebview2Setup.exe'
+          Invoke-WebRequest 'https://go.microsoft.com/fwlink/p/?LinkId=2124703' -OutFile $bootstrapper
+          $sig = Get-AuthenticodeSignature -FilePath $bootstrapper
+          if ($sig.Status -ne 'Valid' -or $sig.SignerCertificate.Subject -notmatch '(^|,\s*)O=Microsoft Corporation(,|$)') {
+            throw 'Microsoft WebView2 bootstrapper signature verification failed.'
+          }
+          $env:YEMAX_WEBVIEW2_BOOTSTRAPPER = $bootstrapper
+          ./packaging/build-all.ps1 -RequireMsi
       - uses: actions/upload-artifact@v4
         with:
           name: YeMax-windows
