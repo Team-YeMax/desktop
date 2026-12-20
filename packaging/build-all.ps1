@@ -1,14 +1,4 @@
-﻿# Builds all Windows packaging artifacts into desktop\dist:
-#   YeMax-<version>-windows-x64-portable.zip
-#   YeMax-<version>-windows-x64-setup.exe   (Inno Setup)
-#   YeMax-<version>-windows-x64.msi         (WiX, optional - skipped with warning if WiX is missing)
-#
-# Usage (from desktop):
-#   powershell -ExecutionPolicy Bypass -File packaging\build-all.ps1
-#   pwsh -File packaging\build-all.ps1 -Version 0.1.0 -Binary target\release\yemax.exe -SkipMsi
-#   pwsh -File packaging\build-all.ps1 -RequireMsi   # fail if WiX is not available
-
-[CmdletBinding()]
+﻿[CmdletBinding()]
 param(
     [string]$Version = '',
     [string]$Binary = '',

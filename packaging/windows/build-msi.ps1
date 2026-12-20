@@ -1,16 +1,4 @@
-﻿# Builds the MSI installer using WiX Toolset.
-# Output: <dist>\YeMax-<version>-windows-x64.msi
-#
-# Supported toolchains:
-#   - WiX v4 / v5: `wix` CLI (`wix build`) - e.g. installed via
-#       dotnet tool install --global wix --version 5.0.2
-#     (WiX v6/v7 require accepting the OSMF EULA and are not used here.)
-#   - WiX v3: candle.exe + light.exe (WiX Toolset v3.11)
-#
-# Override discovery with -WixPath (wix.exe) or -Wix3BinDir (folder with
-# candle.exe/light.exe), or environment variables WIX_EXE / WIX3_BIN.
-
-[CmdletBinding()]
+﻿[CmdletBinding()]
 param(
     [string]$Version = '',
     [string]$Binary = '',
@@ -91,7 +79,6 @@ if ($wixExe) {
     } else {
         if ($verOut -match '^v?(\d+)\.') { $major = [int]$Matches[1] } else { $major = 0 }
         if ($major -lt 4) {
-            # `wix.exe` here is not the v4+ CLI; fall back to v3 discovery.
             $wixExe = $null
         } else {
             Write-Host "Using WiX $verOut ($wixExe)"

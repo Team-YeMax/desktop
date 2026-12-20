@@ -1,12 +1,8 @@
 #!/usr/bin/env bash
-# Builds a Debian package for YeMax Desktop.
-# Output: $DIST_DIR/YeMax-<version>-linux-<arch>.deb (default arch: amd64)
-# Requires: bash, dpkg-deb, install, du, find, md5sum (coreutils/dpkg).
 
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-# shellcheck source=../lib/common.sh
 . "$SCRIPT_DIR/../lib/common.sh"
 
 yemax_init_paths "$SCRIPT_DIR"
@@ -86,7 +82,6 @@ exit 0
 EOF
 chmod 0755 "$ROOT/DEBIAN/postrm"
 
-# md5sums lists files relative to the package root.
 (
     cd "$ROOT"
     find usr -type f -print0 | sort -z | xargs -0 md5sum > "$ROOT/DEBIAN/md5sums"

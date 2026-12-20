@@ -1,14 +1,8 @@
 #!/usr/bin/env bash
-# Builds a DMG for YeMax Desktop (macOS only).
-# Output: $DIST_DIR/YeMax-<version>-macos-<arch>.dmg
-#   <arch> is "universal", "arm64" or "x64" depending on the built binary.
-#
-# Requires: macOS with hdiutil; app bundle is built by build-app.sh.
 
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-# shellcheck source=../lib/common.sh
 . "$SCRIPT_DIR/../lib/common.sh"
 
 yemax_init_paths "$SCRIPT_DIR"

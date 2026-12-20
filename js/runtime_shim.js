@@ -1,8 +1,8 @@
-/*__YEMAX_BUNDLE_DATA__*/
+__YEMAX_BUNDLE_DATA__;
 
-/*__YEMAX_BACKGROUND_FN__*/
+__YEMAX_BACKGROUND_FN__;
 
-/*__YEMAX_CONTENT_FNS__*/
+__YEMAX_CONTENT_FNS__;
 
 (function () {
   if (window.top !== window) {
@@ -47,8 +47,6 @@
 
   const nativeCallbacks = new Map();
   let nativeSeq = 0;
-  // WebView2 exposes window.chrome.webview from the host before any page script runs. Capture it
-  // before augmenting window.chrome so the native IPC channel stays intact.
   let nativeWebviewHost = null;
   try {
     nativeWebviewHost = (window.chrome && window.chrome.webview) || null;
@@ -108,9 +106,6 @@
     });
   }
 
-  // Non-critical background feeds (badges/update check) must not compete with the page's
-  // critical resources at startup. Delay them until the page load event, with a 2.5s cap
-  // so slow pages still get badges and update checks reasonably soon.
   let extensionPageLoaded = document.readyState === 'complete';
   if (!extensionPageLoaded) {
     window.addEventListener('load', function () {
@@ -135,8 +130,6 @@
     });
   }
 
-  // The service worker normally has host permissions that bypass CORS. In the desktop shell
-  // only two read-only feeds are proxied through Rust; everything else is denied.
   function bridgeFetch(input, init) {
     const url = typeof input === 'string' ? input : (input && input.url) || '';
     const options = init || {};
@@ -842,9 +835,6 @@
         return deliver(undefined, callback);
       },
       updateDynamicRules: function (options, callback) {
-        // Dynamic header rules (User-Agent) are emulated by content/page-guard.js for
-        // navigator.userAgent. Header rewriting needs backend-specific hooks, so the JS
-        // layer only records that the rule was accepted.
         return deliver(undefined, callback);
       },
       getEnabledRulesets: function (callback) {
@@ -853,8 +843,6 @@
     }
   };
 
-  // Expose the shim for page-context callers. Existing host properties on window.chrome
-  // (notably WebView2's `webview` postMessage bridge) must stay untouched.
   try {
     const existingChrome = window.chrome && typeof window.chrome === 'object' ? window.chrome : null;
     if (existingChrome) {
@@ -891,7 +879,6 @@
   } catch (error) {
   }
 
-  // CSS from manifest content_scripts. The page CSP allows 'unsafe-inline' styles.
   function injectStyles() {
     if (document.getElementById('yemax-extension-styles')) {
       return true;
@@ -915,8 +902,6 @@
     document.addEventListener('DOMContentLoaded', injectStyles, { once: true });
   }
 
-  // Start the embedded background script first so storage defaults and message handlers exist
-  // before the content scripts initialize.
   try {
     __yemaxBackground(
       chromeShim,
@@ -962,10 +947,6 @@
     }, { once: true });
   }
 
-  // WebView2 AddScriptToExecuteOnDocumentCreated runs before <html> exists. Chrome content
-  // scripts at document_start already see document.documentElement, and YeMax's dock observer
-  // (startDockObserver) returns early when it is null. Run MAIN-world page-guard immediately
-  // and start isolated-world content scripts as soon as the root element appears.
   function whenDocumentElementReady(callback) {
     if (document.documentElement) {
       callback();

@@ -1,12 +1,4 @@
-﻿# Builds the Windows portable zip.
-# Output: <dist>\YeMax-<version>-windows-x64-portable.zip
-# Contents: YeMax\yemax.exe, YeMax\portable.flag (empty marker), YeMax\README.txt
-#
-# portable.flag tells the application to keep WebView data in a "data" folder
-# next to yemax.exe (the app falls back to LOCALAPPDATA if that folder is not
-# writable). The marker is included ONLY in the portable zip, not in installers.
-
-[CmdletBinding()]
+﻿[CmdletBinding()]
 param(
     [string]$Version = '',
     [string]$Binary = '',
@@ -30,7 +22,6 @@ try {
     New-Item -ItemType Directory -Force -Path $stage | Out-Null
     Copy-Item -LiteralPath $paths.Binary -Destination (Join-Path $stage 'yemax.exe') -Force
 
-    # Empty marker file: must be present next to yemax.exe.
     $marker = Join-Path $stage 'portable.flag'
     [System.IO.File]::WriteAllBytes($marker, (New-Object byte[] 0))
 

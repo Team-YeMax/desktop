@@ -15,8 +15,6 @@ fn main() {
     println!("cargo:rerun-if-changed=js/runtime_shim.js");
     println!("cargo:rerun-if-changed={}", manifest_dir.display());
 
-    // App icon comes from the extension's own icon set. It is decoded at runtime for the
-    // native window/taskbar icon and embedded into the Windows executable via winresource.
     let app_icon_path = manifest_dir.join("icons").join("icon128.png");
     println!("cargo:rerun-if-changed={}", app_icon_path.display());
     let app_icon = fs::read(&app_icon_path)
@@ -42,8 +40,6 @@ fn main() {
         let _ = modified;
     }
 
-    // Only scripts that target web.max.ru are part of the embedded bundle. This is a hard
-    // build-time check: a future manifest change cannot silently run extension code on other sites.
     let mut content_entries: Vec<serde_json::Value> = Vec::new();
     let mut styles: Vec<String> = Vec::new();
     let mut embedded_scripts: Vec<(String, String, String, String)> = Vec::new();
@@ -115,7 +111,6 @@ fn main() {
         }
     }
 
-    // Background service worker (only embedded; never fetched at runtime).
     let background_rel = manifest
         .get("background")
         .and_then(|b| b.get("service_worker"))
@@ -128,7 +123,6 @@ fn main() {
             .unwrap_or_else(|e| panic!("cannot read {}: {e}", background_path.display())),
     );
 
-    // Web-accessible resources become data: URLs so the page CSP (img-src data:) allows them.
     let mut resources = serde_json::Map::new();
     if let Some(groups) = manifest
         .get("web_accessible_resources")
@@ -163,8 +157,6 @@ fn main() {
         }
     }
 
-    // Declarative Net Request rulesets are embedded as plain JSON. The runtime uses them for
-    // request blocking inside the webview; no network proxy or DNS override is involved.
     let mut rulesets: Vec<serde_json::Value> = Vec::new();
     if let Some(resources_list) = manifest
         .get("declarative_net_request")
@@ -250,11 +242,11 @@ fn main() {
 
     let bundle_data = format!("const __YEMAX_BUNDLE__ = {bundle_json};\n");
     let generated = shim
-        .replace("/*__YEMAX_BUNDLE_DATA__*/", &bundle_data)
-        .replace("/*__YEMAX_BACKGROUND_FN__*/", &background_fn)
-        .replace("/*__YEMAX_CONTENT_FNS__*/", &format!("{content_fns}{content_meta_js}"));
+        .replace("__YEMAX_BUNDLE_DATA__;", &bundle_data)
+        .replace("__YEMAX_BACKGROUND_FN__;", &background_fn)
+        .replace("__YEMAX_CONTENT_FNS__;", &format!("{content_fns}{content_meta_js}"));
 
-    if generated.contains("/*__YEMAX_") {
+    if generated.contains("__YEMAX_BUNDLE_DATA__;") || generated.contains("__YEMAX_BACKGROUND_FN__;") || generated.contains("__YEMAX_CONTENT_FNS__;") {
         panic!("runtime_shim.js still contains an unresolved build placeholder");
     }
 

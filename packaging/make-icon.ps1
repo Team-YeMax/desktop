@@ -1,14 +1,4 @@
-﻿# Generates packaging assets from the extension icons:
-#   assets/icon16.png, assets/icon48.png, assets/icon128.png (copied)
-#   assets/icon.ico   - multi-size Windows icon (16, 32, 48, 64, 128 as DIB, 256 as PNG)
-#   assets/AppIcon.icns - macOS icon container with PNG frames (16, 32, 64, 128, 256)
-#
-# Usage (from anywhere):
-#   powershell -ExecutionPolicy Bypass -File desktop\packaging\make-icon.ps1
-#
-# Requires Windows PowerShell 5.1+ (System.Drawing).
-
-[CmdletBinding()]
+﻿[CmdletBinding()]
 param(
     [string]$SourceIconsDir = '',
     [string]$AssetsDir = ''
@@ -128,14 +118,12 @@ function Write-BE32 {
     $Writer.Write([byte]($Value -band 0xFF))
 }
 
-# --- Copy base PNG icons -----------------------------------------------------
 foreach ($pngName in @('icon16.png', 'icon48.png', 'icon128.png')) {
     $srcPath = Join-Path $SourceIconsDir $pngName
     if (-not (Test-Path -LiteralPath $srcPath)) { throw "Source icon not found: $srcPath" }
     Copy-Item -LiteralPath $srcPath -Destination (Join-Path $AssetsDir $pngName) -Force
 }
 
-# --- Build icon.ico ----------------------------------------------------------
 $icoFrames = New-Object System.Collections.ArrayList
 foreach ($size in @(16, 32, 48, 64, 128)) {
     $bmp = New-ManagedBitmap -Size $size
@@ -175,8 +163,6 @@ finally {
     $fs.Dispose()
 }
 
-# --- Build AppIcon.icns ------------------------------------------------------
-# PNG-based chunks supported by modern macOS (10.7+).
 $icnsChunks = New-Object System.Collections.ArrayList
 $icp4 = [System.IO.File]::ReadAllBytes((Join-Path $SourceIconsDir 'icon16.png'))
 [void]$icnsChunks.Add([pscustomobject]@{ Type = 'icp4'; Bytes = $icp4 })
@@ -214,10 +200,6 @@ finally {
     $fs.Dispose()
 }
 
-# --- Verify outputs ----------------------------------------------------------
-# Note: .NET Framework Icon class cannot load PNG-compressed 256px frames,
-# so only DIB sizes are verified via System.Drawing. The 256px entry is
-# checked from the ICONDIR header below.
 foreach ($size in @(16, 32, 48, 128)) {
     $icon = New-Object System.Drawing.Icon($icoPath, $size, $size)
     if ($icon.Width -ne $size) { throw "icon.ico verification failed for size $size (got $($icon.Width))" }

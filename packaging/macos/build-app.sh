@@ -1,18 +1,8 @@
 #!/usr/bin/env bash
-# Builds YeMax.app (macOS application bundle).
-# Output: $DIST_DIR/YeMax.app (plus packaging/.cache/yemax-macos-arch with arch label)
-#
-# Single-arch:   YEMAX_BIN=/path/to/yemax (default: target/release/yemax)
-# Universal:     YEMAX_BIN_ARM64=/path/arm64/yemax YEMAX_BIN_X64=/path/x86_64/yemax
-#                (uses lipo to merge both architectures)
-#
-# Requires: macOS with lipo (Xcode command line tools); codesign optional.
-# Without a Developer ID certificate the bundle is signed ad-hoc, not notarized.
 
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-# shellcheck source=../lib/common.sh
 . "$SCRIPT_DIR/../lib/common.sh"
 
 yemax_init_paths "$SCRIPT_DIR"
@@ -86,7 +76,6 @@ if [ "$ARCH_LABEL" = "unknown" ]; then
     yemax_die "unable to detect architecture of $EXE"
 fi
 
-# Icons: prefer AppIcon.icns, fall back to icon128.png (macOS can use PNG bundle icon).
 install -m 0644 "$ASSETS_DIR/icon128.png" "$APP/Contents/Resources/icon128.png"
 install -m 0644 "$ASSETS_DIR/icon48.png" "$APP/Contents/Resources/icon48.png" 2>/dev/null || true
 install -m 0644 "$ASSETS_DIR/icon16.png" "$APP/Contents/Resources/icon16.png" 2>/dev/null || true

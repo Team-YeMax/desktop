@@ -1,16 +1,4 @@
-﻿# Builds the Inno Setup installer (.exe).
-# Output: <dist>\YeMax-<version>-windows-x64-setup.exe
-#
-# Requires Inno Setup 6.3+ (ISCC.exe). Inno Setup 6.5 is preinstalled at
-# "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" on the build machine.
-#
-# WebView2: if a bootstrapper (MicrosoftEdgeWebview2Setup.exe) is supplied via
-# -WebView2Bootstrapper, YEMAX_WEBVIEW2_BOOTSTRAPPER or placed at
-# packaging\windows\redist\MicrosoftEdgeWebview2Setup.exe, it is embedded and
-# run silently when WebView2 Runtime is missing. Otherwise the installer opens
-# the official download page.
-
-[CmdletBinding()]
+﻿[CmdletBinding()]
 param(
     [string]$Version = '',
     [string]$Binary = '',
@@ -30,7 +18,6 @@ Assert-YeMaxBinary -Binary $paths.Binary -DesktopDir $paths.DesktopDir
 $iss = Join-Path $PSScriptRoot 'yemax.iss'
 if (-not (Test-Path -LiteralPath $iss)) { throw "Inno Setup script not found: $iss" }
 
-# Locate ISCC.exe
 $iscc = $IsccPath
 if (-not $iscc -and $env:ISCC) { $iscc = $env:ISCC }
 if (-not $iscc) {
@@ -50,7 +37,6 @@ if (-not $iscc -or -not (Test-Path -LiteralPath $iscc)) {
     throw 'ISCC.exe (Inno Setup 6.3+) not found. Install Inno Setup 6 or pass -IsccPath.'
 }
 
-# Resolve optional WebView2 bootstrapper.
 $bootstrapper = $WebView2Bootstrapper
 if (-not $bootstrapper -and $env:YEMAX_WEBVIEW2_BOOTSTRAPPER) { $bootstrapper = $env:YEMAX_WEBVIEW2_BOOTSTRAPPER }
 if (-not $bootstrapper) {
@@ -71,7 +57,6 @@ try {
     $buildDir = Split-Path -Parent $paths.Binary
     $binaryName = Split-Path -Leaf $paths.Binary
     if ($binaryName -ne 'yemax.exe') {
-        # The .iss expects yemax.exe in the build dir.
         Copy-Item -LiteralPath $paths.Binary -Destination (Join-Path $tempDir 'yemax.exe') -Force
         $buildDir = $tempDir
     }
@@ -84,7 +69,6 @@ try {
         if (-not (Test-Path -LiteralPath $bootstrapper -PathType Leaf)) {
             throw "WebView2 bootstrapper not found: $bootstrapper"
         }
-        # Fixed filename: the .iss extracts it by this name.
         $bootCopy = Join-Path $tempDir 'MicrosoftEdgeWebview2Setup.exe'
         if ([System.IO.Path]::GetFullPath($bootstrapper) -ne [System.IO.Path]::GetFullPath($bootCopy)) {
             Copy-Item -LiteralPath $bootstrapper -Destination $bootCopy -Force

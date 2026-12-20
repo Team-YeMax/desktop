@@ -1,8 +1,4 @@
 #!/bin/sh
-# YeMax Desktop launcher for Linux AppImage / portable builds.
-# Checks for the system WebKitGTK 4.1 + GTK3 libraries used by the Rust webview and,
-# if they are missing, tries to install the distribution packages automatically
-# (via pkexec/sudo/root). Then starts the real yemax binary.
 set -eu
 
 APP_BIN="${1:-}"

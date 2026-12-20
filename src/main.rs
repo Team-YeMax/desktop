@@ -76,7 +76,6 @@ fn run() -> Result<(), String> {
     #[cfg(windows)]
     ensure_webview2().map_err(|e| format!("Не удалось подготовить WebView2 Runtime: {e}"))?;
 
-    // Warm up the system DNS cache while the window and WebView are being created.
     let _ = std::thread::spawn(|| {
         use std::net::ToSocketAddrs;
         let _ = ("web.max.ru", 443).to_socket_addrs();
@@ -161,7 +160,6 @@ fn run() -> Result<(), String> {
         .build(&window)
         .map_err(|e| format!("webview: {e}"))?;
 
-    // Keep the window and WebContext alive for the entire event loop.
     let _window = window;
     let _web_context = web_context;
     let _webview = webview;
@@ -303,7 +301,6 @@ fn ensure_webview2() -> Result<(), String> {
         return Ok(());
     }
 
-    // Optional local bootstrapper (offline / managed machines).
     if let Ok(local) = std::env::var("YEMAX_WEBVIEW2_BOOTSTRAPPER") {
         let local_path = PathBuf::from(local);
         if local_path.is_file() && run_webview2_bootstrapper(&local_path).is_ok() {
@@ -784,13 +781,13 @@ fn build_extension_bundle(root: &Path) -> Result<String, String> {
     let shim = include_str!("../js/runtime_shim.js");
     let bundle_data = format!("const __YEMAX_BUNDLE__ = {bundle_json};\n");
     let generated = shim
-        .replace("/*__YEMAX_BUNDLE_DATA__*/", &bundle_data)
-        .replace("/*__YEMAX_BACKGROUND_FN__*/", &background_fn)
+        .replace("__YEMAX_BUNDLE_DATA__;", &bundle_data)
+        .replace("__YEMAX_BACKGROUND_FN__;", &background_fn)
         .replace(
-            "/*__YEMAX_CONTENT_FNS__*/",
+            "__YEMAX_CONTENT_FNS__;",
             &format!("{content_fns}{content_meta_js}"),
         );
-    if generated.contains("/*__YEMAX_") {
+    if generated.contains("__YEMAX_BUNDLE_DATA__;") || generated.contains("__YEMAX_BACKGROUND_FN__;") || generated.contains("__YEMAX_CONTENT_FNS__;") {
         return Err("runtime_shim.js содержит неразрешённый плейсхолдер".to_string());
     }
     Ok(generated)
@@ -1395,7 +1392,6 @@ mod tests {
         assert!(override_script.contains("\"version\":\"9999.0.0\""));
         assert!(override_script.contains("__yemaxContent0"));
 
-        // Same or older version must not overwrite the installed override.
         assert!(install_extension_zip(&zip_v1, &override_dir).is_err());
 
         let zip_v2 = make_extension_zip("9999.0.1", None);

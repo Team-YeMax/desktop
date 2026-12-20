@@ -1,7 +1,4 @@
-﻿# YeMax Windows PowerShell build helper (shared by build-*.ps1).
-# ASCII-only file: Windows PowerShell 5.1 reads BOM-less scripts as ANSI.
-
-Set-StrictMode -Version Latest
+﻿Set-StrictMode -Version Latest
 
 function Resolve-YeMaxVersion {
     param(

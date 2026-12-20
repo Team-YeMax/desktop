@@ -1,24 +1,8 @@
 #!/usr/bin/env bash
-# Builds packaging artifacts for the current OS into desktop/dist.
-#
-# Linux: deb appimage portable   (all by default)
-# macOS: app dmg portable        (all by default)
-#
-# Environment overrides:
-#   YEMAX_VERSION  - version (default: from desktop/Cargo.toml, fallback 0.1.0)
-#   YEMAX_BIN      - path to release binary (default: desktop/target/release/yemax)
-#   DIST_DIR       - output dir (default: desktop/dist)
-#   On macOS universal builds also set YEMAX_BIN_ARM64 and YEMAX_BIN_X64.
-#
-# Usage:
-#   bash packaging/build-all.sh
-#   bash packaging/build-all.sh deb portable     # Linux subset
-#   bash packaging/build-all.sh dmg              # macOS subset
 
 set -euo pipefail
 
 PKG_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-# shellcheck source=lib/common.sh
 . "$PKG_DIR/lib/common.sh"
 
 DESKTOP_DIR="$(cd "$PKG_DIR/.." && pwd)"

@@ -1,13 +1,8 @@
 #!/usr/bin/env bash
-# Builds a portable zip for macOS (contains YeMax.app).
-# Output: $DIST_DIR/YeMax-<version>-macos-<arch>-portable.zip
-#
-# Uses ditto to preserve symlinks/permissions and macOS metadata; zip is a fallback.
 
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-# shellcheck source=../lib/common.sh
 . "$SCRIPT_DIR/../lib/common.sh"
 
 yemax_init_paths "$SCRIPT_DIR"

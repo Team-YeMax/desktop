@@ -1,8 +1,3 @@
-# shellcheck shell=bash
-# Shared helpers for YeMax packaging scripts (Linux and macOS).
-
-# Sets: PKG_DIR, DESKTOP_DIR, ASSETS_DIR, DIST_DIR, BIN, VERSION.
-# Argument: directory that contains the calling script (e.g. packaging/linux).
 yemax_init_paths() {
     local script_dir="$1"
     PKG_DIR="$(cd "$script_dir/.." && pwd)"
@@ -67,8 +62,6 @@ yemax_die() {
     exit 1
 }
 
-# Creates a zip from a working directory. Usage: yemax_create_zip <workdir> <entry-name> <dest-zip>
-# Uses `zip` when available, otherwise python3 preserving executable permissions.
 yemax_create_zip() {
     local workdir="$1"
     local entry="$2"

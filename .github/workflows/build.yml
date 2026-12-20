@@ -117,6 +117,8 @@ jobs:
           if-no-files-found: error
 
   linux:
+    outputs:
+      tag: ${{ steps.version.outputs.tag }}
     runs-on: ubuntu-24.04
     steps:
       - name: Check out event commit (SHA-256)
@@ -138,8 +140,10 @@ jobs:
           git -C target/web checkout --detach "$(tr -d '\r\n' < web-revision.txt)"
       - uses: dtolnay/rust-toolchain@stable
       - run: sudo apt-get update && sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev libxdo-dev librsvg2-dev patchelf zip
-      - run: |
+      - id: version
+        run: |
           version=$(python3 -c "import tomllib; print(tomllib.load(open('Cargo.toml','rb'))['package']['version'])")
+          echo "tag=v$version" >> "$GITHUB_OUTPUT"
           if [[ "$GITHUB_REF_TYPE" == tag && "$GITHUB_REF_NAME" != "v$version" ]]; then
             echo "Expected v$version"
             exit 1
@@ -157,7 +161,11 @@ jobs:
           if-no-files-found: error
 
   release:
-    if: github.ref_type == 'tag' && github.event_name == 'push'
+    if: github.event_name == 'push'
+    concurrency:
+      group: publish-${{ needs.linux.outputs.tag }}
+    env:
+      TAG: ${{ needs.linux.outputs.tag }}
     needs: [macos-universal, windows, linux]
     runs-on: ubuntu-latest
     permissions:
@@ -167,8 +175,14 @@ jobs:
         with:
           path: dist
           merge-multiple: true
-      - env:
+      - name: Publish new version
+        env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          set -euo pipefail
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "Release $TAG already exists. Skipping publication."
+            exit 0
+          fi
           test "$(find dist -type f | wc -l)" -eq 8
-          gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes
+          gh release create "$TAG" dist/* --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --generate-notes

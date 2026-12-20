@@ -1,15 +1,8 @@
 #!/usr/bin/env bash
-# Builds a portable zip for Linux.
-# Output: $DIST_DIR/YeMax-<version>-linux-<arch>-portable.zip
-# Contents (inside folder YeMax-<version>-linux-<arch>/):
-#   yemax, yemax.desktop, icon.png, README.txt
-#
-# Requires: bash, install, zip (or python3 as fallback).
 
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-# shellcheck source=../lib/common.sh
 . "$SCRIPT_DIR/../lib/common.sh"
 
 yemax_init_paths "$SCRIPT_DIR"

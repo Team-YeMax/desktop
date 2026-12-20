@@ -1,17 +1,8 @@
 #!/usr/bin/env bash
-# Builds an AppImage for YeMax Desktop.
-# Output: $DIST_DIR/YeMax-<version>-linux-<arch>.AppImage (default arch: x86_64)
-#
-# WebKitGTK 4.1 / GTK3 are NOT bundled into the AppImage: they must be provided
-# by the host system (see packaging/README.md). Only YeMax itself is packaged.
-#
-# Requires: appimagetool (found via APPIMAGETOOL, PATH, or downloaded to
-# packaging/.cache/), optionally curl/wget for the download.
 
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-# shellcheck source=../lib/common.sh
 . "$SCRIPT_DIR/../lib/common.sh"
 
 yemax_init_paths "$SCRIPT_DIR"
@@ -54,7 +45,6 @@ ln -sf yemax.png "$APPDIR/.DirIcon"
 
 cat > "$APPDIR/AppRun" <<'EOF'
 #!/bin/sh
-# YeMax AppRun: auto-installs missing WebKitGTK 4.1 / GTK3 via yemax-launcher, then runs yemax.
 set -e
 HERE="$(dirname "$(readlink -f "$0")")"
 export PATH="$HERE/usr/bin:$PATH"
@@ -88,7 +78,6 @@ if [ ! -f "$TOOL" ]; then
     yemax_die "appimagetool not found at: $TOOL"
 fi
 
-# APPIMAGE_EXTRACT_AND_RUN=1 avoids FUSE requirements in containers/CI.
 export ARCH="$APPIMAGE_ARCH"
 export APPIMAGE_EXTRACT_AND_RUN="${APPIMAGE_EXTRACT_AND_RUN:-1}"
 mkdir -p "$DIST_DIR"

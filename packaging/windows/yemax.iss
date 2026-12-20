@@ -1,14 +1,4 @@
 ﻿; YeMax Desktop - Inno Setup script (Inno Setup 6.3+, tested with 6.5)
-;
-; Recommended: run packaging\windows\build-installer.ps1 which sets the
-; YEMAX_* environment variables below.
-;
-; Manual build (from packaging\windows):
-;   set YEMAX_VERSION=0.1.0
-;   set YEMAX_BUILD_DIR=..\..\target\release
-;   set YEMAX_DIST_DIR=..\..\dist
-;   set YEMAX_WEBVIEW2_BOOTSTRAPPER=redist\MicrosoftEdgeWebview2Setup.exe  (optional)
-;   "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" yemax.iss
 
 #ifndef AppName
   #define AppName "YeMax"
@@ -41,7 +31,6 @@
 #endif
 
 [Setup]
-; Stable application ID: must never change between versions.
 AppId={{9C3D4A8E-6F2B-4E1A-9B7C-2D5F8A1E3C40}
 AppName={#AppName}
 AppVersion={#AppVersion}
