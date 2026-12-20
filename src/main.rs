@@ -165,22 +165,30 @@ fn run() -> Result<(), String> {
     let _webview = webview;
     let current_exe = std::env::current_exe().ok();
     let mut restart_at: Option<Instant> = None;
+    let mut exiting = false;
 
     event_loop.run(move |event, _, control_flow| {
+        if exiting {
+            *control_flow = ControlFlow::Exit;
+            return;
+        }
         *control_flow = ControlFlow::Wait;
         match event {
             Event::WindowEvent {
                 event: WindowEvent::CloseRequested,
                 ..
             } => {
+                exiting = true;
+                restart_at = None;
                 *control_flow = ControlFlow::Exit;
+                return;
             }
             Event::UserEvent(UserEvent::HttpResponse(script)) => {
                 let _ = _webview.evaluate_script(&script);
             }
             Event::UserEvent(UserEvent::ExtensionUpdateResult { script, installed }) => {
                 let _ = _webview.evaluate_script(&script);
-                if installed {
+                if installed && restart_at.is_none() {
                     restart_at = Some(Instant::now() + EXTENSION_UPDATE_RESTART_DELAY);
                 }
             }
@@ -188,10 +196,12 @@ fn run() -> Result<(), String> {
         }
         if let Some(at) = restart_at {
             if Instant::now() >= at {
+                restart_at = None;
+                exiting = true;
+                *control_flow = ControlFlow::Exit;
                 if let Some(exe) = &current_exe {
                     schedule_relaunch(exe);
                 }
-                *control_flow = ControlFlow::Exit;
             } else {
                 *control_flow = ControlFlow::WaitUntil(at);
             }
