@@ -1,0 +1,88 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  YeMax Desktop - WiX Toolset v3 source (schema 2006/wi, Product/Package).
+  Built by packaging/windows/build-msi.ps1 using candle.exe + light.exe:
+    candle -arch x64 -d Version=0.1.0 -d YemaxBinary=... -d IconFile=... -out obj.wixobj yemax-v3.wxs
+    light -out YeMax.msi obj.wixobj
+
+  For WiX v4/v5 (`wix build`) use yemax.wxs instead.
+  Per-machine install (Program Files), Start Menu + Desktop shortcuts,
+  WebView2 Runtime launch condition. No WixUI extension is required.
+-->
+<Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
+  <Product Id="*"
+           Name="YeMax"
+           Language="1033"
+           Codepage="1252"
+           Version="$(var.Version)"
+           Manufacturer="YeMax"
+           UpgradeCode="4E8B2C1D-7A3F-4D6E-9C1B-5F8A2D3E7B90">
+
+    <Package InstallerVersion="500" Compressed="yes" InstallScope="perMachine" Platform="x64" />
+    <MajorUpgrade DowngradeErrorMessage="A newer version of YeMax is already installed." />
+    <MediaTemplate EmbedCab="yes" />
+
+    <Icon Id="YeMaxIcon.ico" SourceFile="$(var.IconFile)" />
+    <Property Id="ARPPRODUCTICON" Value="YeMaxIcon.ico" />
+    <Property Id="ARPURLINFOABOUT" Value="https://web.max.ru" />
+
+    <!-- WebView2 Runtime detection (Evergreen). At least one search must succeed. -->
+    <Property Id="WV2_HKLM32">
+      <RegistrySearch Id="SearchWv2Hklm32" Root="HKLM"
+                      Key="SOFTWARE\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}"
+                      Name="pv" Type="raw" Win64="no" />
+    </Property>
+    <Property Id="WV2_HKLM64">
+      <RegistrySearch Id="SearchWv2Hklm64" Root="HKLM"
+                      Key="SOFTWARE\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}"
+                      Name="pv" Type="raw" Win64="yes" />
+    </Property>
+    <Property Id="WV2_HKCU">
+      <RegistrySearch Id="SearchWv2Hkcu" Root="HKCU"
+                      Key="Software\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}"
+                      Name="pv" Type="raw" />
+    </Property>
+
+    <Directory Id="TARGETDIR" Name="SourceDir">
+      <Directory Id="ProgramFiles64Folder">
+        <Directory Id="INSTALLFOLDER" Name="YeMax">
+          <Component Id="MainExecutable" Guid="A1B2C3D4-1111-4A2B-9C3D-000000000001" Win64="yes">
+            <File Id="YemaxExe" Name="yemax.exe" Source="$(var.YemaxBinary)" KeyPath="yes" />
+          </Component>
+        </Directory>
+      </Directory>
+      <Directory Id="ProgramMenuFolder">
+        <Directory Id="ProgramMenuDir" Name="YeMax">
+          <Component Id="StartMenuShortcut" Guid="A1B2C3D4-1111-4A2B-9C3D-000000000002">
+            <Shortcut Id="StartMenuShortcut" Name="YeMax"
+                      Target="[INSTALLFOLDER]yemax.exe"
+                      WorkingDirectory="INSTALLFOLDER"
+                      Icon="YeMaxIcon.ico" />
+            <RemoveFolder Id="RemoveProgramMenuDir" On="uninstall" />
+            <RegistryValue Root="HKCU" Key="Software\YeMax" Name="StartMenuShortcut"
+                           Type="integer" Value="1" KeyPath="yes" />
+          </Component>
+        </Directory>
+      </Directory>
+      <Directory Id="DesktopFolder" Name="Desktop">
+        <Component Id="DesktopShortcut" Guid="A1B2C3D4-1111-4A2B-9C3D-000000000003">
+          <Shortcut Id="DesktopShortcut" Name="YeMax"
+                    Target="[INSTALLFOLDER]yemax.exe"
+                    WorkingDirectory="INSTALLFOLDER"
+                    Icon="YeMaxIcon.ico" />
+          <RegistryValue Root="HKCU" Key="Software\YeMax" Name="DesktopShortcut"
+                         Type="integer" Value="1" KeyPath="yes" />
+        </Component>
+      </Directory>
+    </Directory>
+
+    <Feature Id="MainFeature" Title="YeMax" Level="1">
+      <ComponentRef Id="MainExecutable" />
+      <ComponentRef Id="StartMenuShortcut" />
+      <ComponentRef Id="DesktopShortcut" />
+    </Feature>
+
+    <LaunchCondition Condition="Installed OR WV2_HKLM32 OR WV2_HKLM64 OR WV2_HKCU"
+                     Message="Microsoft Edge WebView2 Runtime is required. Install it from https://developer.microsoft.com/microsoft-edge/webview2/ and run setup again." />
+  </Product>
+</Wix>

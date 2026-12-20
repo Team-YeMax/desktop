@@ -1,0 +1,142 @@
+name: Build YeMax
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  YEMAX_EXTENSION_DIR: ${{ github.workspace }}/target/web
+
+jobs:
+  macos-universal:
+    name: macOS universal (DMG + portable zip)
+    runs-on: macos-15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Fetch pinned YeMax extension
+        shell: bash
+        run: |
+          git clone https://github.com/Team-YeMax/web.git target/web
+          git -C target/web checkout --detach "$(tr -d '\r\n' < web-revision.txt)"
+
+      - name: Install Rust toolchain (arm64 + x86_64)
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin, x86_64-apple-darwin
+
+      - name: Cache cargo artifacts
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: ". -> target"
+          key: macos-universal
+
+      - name: Test
+        run: cargo test --release
+
+      - name: Build universal binary, DMG and portable zip
+        env:
+          YEMAX_BIN_ARM64: ${{ github.workspace }}/target/aarch64-apple-darwin/release/yemax
+          YEMAX_BIN_X64: ${{ github.workspace }}/target/x86_64-apple-darwin/release/yemax
+          DIST_DIR: ${{ github.workspace }}/dist
+        run: |
+          set -euo pipefail
+          cargo build --release --target aarch64-apple-darwin
+          cargo build --release --target x86_64-apple-darwin
+          lipo -archs "$YEMAX_BIN_ARM64"
+          lipo -archs "$YEMAX_BIN_X64"
+          bash packaging/build-all.sh dmg portable
+          echo "Universal app architectures: $(lipo -archs dist/YeMax.app/Contents/MacOS/yemax)"
+          test -n "$(find dist -maxdepth 1 -type f -name 'YeMax-*-macos-universal.dmg' -print -quit)"
+          test -n "$(find dist -maxdepth 1 -type f -name 'YeMax-*-macos-universal-portable.zip' -print -quit)"
+          ls -lh dist/YeMax-*-macos-universal.dmg dist/YeMax-*-macos-universal-portable.zip
+
+      - name: Upload macOS artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: YeMax-macos-universal
+          path: |
+            dist/YeMax-*-macos-universal.dmg
+            dist/YeMax-*-macos-universal-portable.zip
+          if-no-files-found: error
+
+  windows:
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+      - name: Fetch pinned YeMax extension
+        shell: bash
+        run: |
+          git clone https://github.com/Team-YeMax/web.git target/web
+          git -C target/web checkout --detach "$(tr -d '\r\n' < web-revision.txt)"
+      - uses: dtolnay/rust-toolchain@stable
+      - run: |
+          dotnet tool install --global wix --version 5.0.2
+          if (!(Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe")) {
+            choco install innosetup -y
+          }
+      - run: cargo test --locked
+      - run: cargo build --locked --release
+      - run: ./packaging/build-all.ps1 -RequireMsi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: YeMax-windows
+          path: |
+            dist/*.exe
+            dist/*.msi
+            dist/*.zip
+          if-no-files-found: error
+
+  linux:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Fetch pinned YeMax extension
+        shell: bash
+        run: |
+          git clone https://github.com/Team-YeMax/web.git target/web
+          git -C target/web checkout --detach "$(tr -d '\r\n' < web-revision.txt)"
+      - uses: dtolnay/rust-toolchain@stable
+      - run: sudo apt-get update && sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev libxdo-dev librsvg2-dev patchelf zip
+      - run: |
+          version=$(python3 -c "import tomllib; print(tomllib.load(open('Cargo.toml','rb'))['package']['version'])")
+          if [[ "$GITHUB_REF_TYPE" == tag && "$GITHUB_REF_NAME" != "v$version" ]]; then
+            echo "Expected v$version"
+            exit 1
+          fi
+      - run: cargo test --locked
+      - run: cargo build --locked --release
+      - run: bash packaging/build-all.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: YeMax-linux
+          path: |
+            dist/*.deb
+            dist/*.AppImage
+            dist/*.zip
+          if-no-files-found: error
+
+  release:
+    if: github.ref_type == 'tag' && github.event_name == 'push'
+    needs: [macos-universal, windows, linux]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          test "$(find dist -type f | wc -l)" -eq 8
+          gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes

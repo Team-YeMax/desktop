@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=YeMax
+GenericName=Messenger
+Comment=YeMax Desktop - MAX in a dedicated window
+Exec=yemax
+Icon=yemax
+Terminal=false
+Categories=Network;InstantMessaging;
+StartupNotify=true
+StartupWMClass=yemax
