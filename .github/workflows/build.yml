@@ -196,4 +196,4 @@ jobs:
             exit 0
           fi
           test "$(find dist -type f | wc -l)" -eq 8
-          gh release create "$TAG" dist/* --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --generate-notes
+          gh release create "$TAG" dist/* --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "YeMax Desktop $TAG" --generate-notes
