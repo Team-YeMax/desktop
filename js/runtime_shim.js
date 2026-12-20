@@ -61,7 +61,7 @@ __YEMAX_CONTENT_FNS__;
   }
 
   const DIAG = {
-    version: '0.1.1',
+    version: '0.1.2',
     extensionVersion: String(MANIFEST.version || ''),
     blockedRequests: 0,
     blockedSamples: [],
