@@ -28,8 +28,40 @@ __YEMAX_CONTENT_FNS__;
   const BUNDLE = __YEMAX_BUNDLE__;
   const MANIFEST = BUNDLE.manifest || {};
   const STORAGE_PREFIX = '__yemax_desktop_storage__:';
+  const UPDATE_STORAGE_KEY = 'yemaxUpdate';
+  let activeExtensionVersion = String(MANIFEST.version || '');
+
+  function isNewerExtensionVersion(candidate, current) {
+    const parts = value => {
+      const match = /^v?(\d+(?:\.\d+){0,3})$/i.exec(String(value || '').trim());
+      return match && match[1].split('.').map(Number);
+    };
+    const a = parts(candidate);
+    const b = parts(current);
+    if (!a || !b) return false;
+    for (let i = 0; i < 4; i += 1) {
+      const left = a[i] || 0;
+      const right = b[i] || 0;
+      if (left !== right) return left > right;
+    }
+    return false;
+  }
+
+  function normalizeExtensionUpdateState(state) {
+    if (!state || typeof state !== 'object') return state;
+    const newer = state.ok !== false && !!state.newer
+      && isNewerExtensionVersion(state.latestVersion, activeExtensionVersion);
+    const ret = Object.assign({}, state, { currentVersion: activeExtensionVersion, newer: newer });
+    if (state.currentVersion !== activeExtensionVersion) ret.checkedAt = 0;
+    if (!newer) {
+      ret.runtimeUpdate = false;
+      ret.assetUrl = '';
+    }
+    return ret;
+  }
+
   const DIAG = {
-    version: '0.1.0',
+    version: '0.1.1',
     extensionVersion: String(MANIFEST.version || ''),
     blockedRequests: 0,
     blockedSamples: [],
@@ -242,6 +274,15 @@ __YEMAX_CONTENT_FNS__;
       }
     }
 
+    if (name === 'local' && data[UPDATE_STORAGE_KEY]) {
+      const prior = data[UPDATE_STORAGE_KEY];
+      const normalized = normalizeExtensionUpdateState(prior);
+      if (JSON.stringify(prior) !== JSON.stringify(normalized)) {
+        data[UPDATE_STORAGE_KEY] = normalized;
+        persist();
+      }
+    }
+
     function get(keys, callback) {
       if (typeof keys === 'function') {
         callback = keys;
@@ -273,7 +314,9 @@ __YEMAX_CONTENT_FNS__;
       let changed = false;
       Object.keys(items || {}).forEach(function (item) {
         const oldValue = data[item];
-        const newValue = items[item];
+        const newValue = name === 'local' && item === UPDATE_STORAGE_KEY
+          ? normalizeExtensionUpdateState(items[item])
+          : items[item];
         const had = Object.prototype.hasOwnProperty.call(data, item);
         if (!had || JSON.stringify(oldValue) !== JSON.stringify(newValue)) {
           changes[item] = { oldValue: oldValue, newValue: newValue };
@@ -626,6 +669,8 @@ __YEMAX_CONTENT_FNS__;
     if (!state || typeof state !== 'object') {
       return state;
     }
+    state = normalizeExtensionUpdateState(state);
+    pendingExtensionUpdate = null;
     if (state.newer && isExtensionUpdateAssetUrl(state.assetUrl)) {
       pendingExtensionUpdate = {
         assetUrl: state.assetUrl,
@@ -648,6 +693,16 @@ __YEMAX_CONTENT_FNS__;
       if (!result || result.ok !== true) {
         throw new Error((result && result.error) || 'установщик не подтвердил обновление');
       }
+      if (isNewerExtensionVersion(result.version, activeExtensionVersion)) {
+        activeExtensionVersion = String(result.version);
+      }
+      pendingExtensionUpdate = null;
+      localStorageArea.set({
+        [UPDATE_STORAGE_KEY]: {
+          ok: true, currentVersion: activeExtensionVersion, latestVersion: activeExtensionVersion,
+          newer: false, runtimeUpdate: false, checkedAt: 0
+        }
+      });
       return result;
     });
   }
