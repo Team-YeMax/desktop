@@ -3,6 +3,8 @@
 mod resource;
 mod tray;
 
+use resource::{build_extension_bundle, read_manifest_version_from_dir};
+
 use std::collections::HashMap;
 use std::fs;
 use std::io::Read;
@@ -149,11 +151,11 @@ fn run() -> Result<(), String> {
         window.set_maximized(true);
     }
 
-    let mut web_context = WebContext::new(Some(data_dir.clone()));
+    let mut web_context = WebContext::new(Some(data_dir));
 
     let title_proxy = proxy.clone();
     let ipc_proxy = proxy.clone();
-    let ipc_extension_dir = extension_update_dir.clone();
+    let ipc_extension_dir = extension_update_dir;
     let mut builder = WebViewBuilder::new_with_web_context(&mut web_context)
         .with_url(APP_URL)
         .with_document_title_changed_handler(move |title| {
@@ -592,23 +594,6 @@ fn version_greater(candidate: &str, current: &str) -> bool {
     false
 }
 
-fn strip_bom(value: &str) -> &str {
-    value.trim_start_matches('\u{feff}')
-}
-
-fn read_manifest_version_from_dir(dir: &Path) -> Result<String, String> {
-    let raw = fs::read_to_string(dir.join("manifest.json"))
-        .map_err(|e| format!("не удалось прочитать manifest.json: {e}"))?;
-    let manifest: serde_json::Value =
-        serde_json::from_str(strip_bom(&raw)).map_err(|e| format!("manifest.json: {e}"))?;
-    manifest
-        .get("version")
-        .and_then(|value| value.as_str())
-        .map(|value| value.trim().to_string())
-        .filter(|value| !value.is_empty())
-        .ok_or_else(|| "в manifest.json отсутствует version".to_string())
-}
-
 fn load_initial_extension_script(override_dir: &Path) -> String {
     const EMBEDDED: &str = include_str!(concat!(env!("OUT_DIR"), "/extension_bundle.js"));
     let Ok(installed_version) = read_manifest_version_from_dir(override_dir) else {
@@ -624,234 +609,6 @@ fn load_initial_extension_script(override_dir: &Path) -> String {
             EMBEDDED.to_owned()
         }
     }
-}
-
-fn safe_join_relative(root: &Path, relative: &str) -> Result<PathBuf, String> {
-    let rel_path = Path::new(relative);
-    if rel_path.is_absolute() {
-        return Err(format!("недопустимый абсолютный путь: {relative}"));
-    }
-    for component in rel_path.components() {
-        if matches!(
-            component,
-            Component::ParentDir | Component::RootDir | Component::Prefix(_)
-        ) {
-            return Err(format!("недопустимый путь расширения: {relative}"));
-        }
-    }
-    Ok(root.join(rel_path))
-}
-
-fn build_extension_bundle(root: &Path) -> Result<String, String> {
-    let manifest_path = root.join("manifest.json");
-    let raw = fs::read_to_string(&manifest_path)
-        .map_err(|e| format!("не удалось прочитать {}: {e}", manifest_path.display()))?;
-    let manifest: serde_json::Value =
-        serde_json::from_str(strip_bom(&raw)).map_err(|e| format!("manifest.json: {e}"))?;
-    if manifest.get("manifest_version").and_then(|v| v.as_u64()) != Some(3) {
-        return Err("поддерживается только manifest_version = 3".to_string());
-    }
-
-    let mut content_entries: Vec<serde_json::Value> = Vec::new();
-    let mut styles: Vec<String> = Vec::new();
-    let mut embedded_scripts: Vec<(String, String, String, String, String)> = Vec::new();
-
-    if let Some(scripts) = manifest.get("content_scripts").and_then(|v| v.as_array()) {
-        for (index, entry) in scripts.iter().enumerate() {
-            let matches: Vec<&str> = entry
-                .get("matches")
-                .and_then(|v| v.as_array())
-                .map(|arr| arr.iter().filter_map(|m| m.as_str()).collect())
-                .unwrap_or_default();
-            let targets_app = matches
-                .iter()
-                .any(|m| *m == "https://web.max.ru/*" || *m == "https://web.max.ru/");
-            if !targets_app {
-                continue;
-            }
-            if !matches.iter().all(|m| m.starts_with("https://web.max.ru/")) {
-                return Err(format!(
-                    "content_scripts[{index}] содержит хосты вне https://web.max.ru/"
-                ));
-            }
-            let run_at = entry
-                .get("run_at")
-                .and_then(|v| v.as_str())
-                .unwrap_or("document_idle")
-                .to_string();
-            let world = entry
-                .get("world")
-                .and_then(|v| v.as_str())
-                .unwrap_or("ISOLATED")
-                .to_string();
-            let mut names = Vec::new();
-            if let Some(js_files) = entry.get("js").and_then(|v| v.as_array()) {
-                for js in js_files {
-                    let rel = js
-                        .as_str()
-                        .ok_or_else(|| "путь content script должен быть строкой".to_string())?;
-                    let path = safe_join_relative(root, rel)?;
-                    let source = fs::read_to_string(&path)
-                        .map_err(|e| format!("не удалось прочитать {}: {e}", path.display()))?;
-                    let id = format!("content_{index}_{}", names.len());
-                    names.push(id.clone());
-                    embedded_scripts.push((
-                        id,
-                        rel.to_string(),
-                        world.clone(),
-                        run_at.clone(),
-                        strip_bom(&source).to_string(),
-                    ));
-                }
-            }
-            if let Some(css_files) = entry.get("css").and_then(|v| v.as_array()) {
-                for css in css_files {
-                    let rel = css
-                        .as_str()
-                        .ok_or_else(|| "путь css должен быть строкой".to_string())?;
-                    let path = safe_join_relative(root, rel)?;
-                    let source = fs::read_to_string(&path)
-                        .map_err(|e| format!("не удалось прочитать {}: {e}", path.display()))?;
-                    styles.push(strip_bom(&source).to_string());
-                }
-            }
-            content_entries.push(json!({
-                "js": names,
-                "run_at": run_at,
-                "world": world,
-            }));
-        }
-    }
-
-    let background_rel = manifest
-        .get("background")
-        .and_then(|b| b.get("service_worker"))
-        .and_then(|v| v.as_str())
-        .ok_or_else(|| "в manifest.json отсутствует background.service_worker".to_string())?;
-    let background_path = safe_join_relative(root, background_rel)?;
-    let background_source = strip_bom(
-        &fs::read_to_string(&background_path)
-            .map_err(|e| format!("не удалось прочитать {}: {e}", background_path.display()))?,
-    )
-    .to_string();
-
-    let mut resources = serde_json::Map::new();
-    if let Some(groups) = manifest
-        .get("web_accessible_resources")
-        .and_then(|v| v.as_array())
-    {
-        for group in groups {
-            let matches: Vec<&str> = group
-                .get("matches")
-                .and_then(|v| v.as_array())
-                .map(|arr| arr.iter().filter_map(|m| m.as_str()).collect())
-                .unwrap_or_default();
-            if !matches.iter().all(|m| m.starts_with("https://web.max.ru/")) {
-                return Err(
-                    "web_accessible_resources должен быть нацелен только на https://web.max.ru/"
-                        .to_string(),
-                );
-            }
-            if let Some(list) = group.get("resources").and_then(|v| v.as_array()) {
-                for res in list {
-                    let rel = res
-                        .as_str()
-                        .ok_or_else(|| "путь ресурса должен быть строкой".to_string())?;
-                    let path = safe_join_relative(root, rel)?;
-                    let bytes = fs::read(&path)
-                        .map_err(|e| format!("не удалось прочитать {}: {e}", path.display()))?;
-                    resources.insert(rel.to_string(), resource::data_url(rel, &bytes).into());
-                }
-            }
-        }
-    }
-
-    let mut rulesets: Vec<serde_json::Value> = Vec::new();
-    if let Some(list) = manifest
-        .get("declarative_net_request")
-        .and_then(|d| d.get("rule_resources"))
-        .and_then(|v| v.as_array())
-    {
-        for rs in list {
-            let id = rs
-                .get("id")
-                .and_then(|v| v.as_str())
-                .ok_or_else(|| "у правила DNR отсутствует id".to_string())?;
-            let rel = rs
-                .get("path")
-                .and_then(|v| v.as_str())
-                .ok_or_else(|| "у правила DNR отсутствует path".to_string())?;
-            let path = safe_join_relative(root, rel)?;
-            let rule_raw = fs::read_to_string(&path)
-                .map_err(|e| format!("не удалось прочитать {}: {e}", path.display()))?;
-            let rules: serde_json::Value = serde_json::from_str(strip_bom(&rule_raw))
-                .map_err(|e| format!("{}: {e}", path.display()))?;
-            let enabled = rs.get("enabled").and_then(|v| v.as_bool()).unwrap_or(true);
-            rulesets.push(json!({"id": id, "enabled": enabled, "rules": rules}));
-        }
-    }
-
-    let bundle = json!({
-        "manifest": manifest,
-        "styles": styles,
-        "resources": resources,
-        "rulesets": rulesets,
-        "content": content_entries,
-        "host": "https://web.max.ru/",
-    });
-    let bundle_json = serde_json::to_string(&bundle).map_err(|e| e.to_string())?;
-
-    let mut background_fn = String::from(
-        "function __yemaxBackground(chrome, fetch, setTimeout, clearTimeout, setInterval, clearInterval, console, navigator, location, Response) {\n",
-    );
-    let import = "importScripts('archive.js');";
-    if background_source.contains(import) {
-        let archive =
-            fs::read_to_string(root.join("archive.js")).map_err(|e| format!("archive.js: {e}"))?;
-        background_fn.push_str(&background_source.replace(import, &archive));
-    } else {
-        background_fn.push_str(&background_source);
-    }
-    background_fn.push_str("\n}\n");
-
-    let mut content_fns = String::new();
-    let mut content_meta = Vec::new();
-    for (index, (id, rel, world, run_at, source)) in embedded_scripts.iter().enumerate() {
-        let fn_name = format!("__yemaxContent{index}");
-        content_fns.push_str(&format!(
-            "function {fn_name}(chrome, fetch, setTimeout, clearTimeout, setInterval, clearInterval, console, Response) {{\n"
-        ));
-        content_fns.push_str(source);
-        content_fns.push_str("\n}\n");
-        content_meta.push(format!(
-            "{{ id: {}, name: {}, world: {}, runAt: {}, run: {fn_name} }}",
-            serde_json::to_string(id).map_err(|e| e.to_string())?,
-            serde_json::to_string(rel).map_err(|e| e.to_string())?,
-            serde_json::to_string(world).map_err(|e| e.to_string())?,
-            serde_json::to_string(run_at).map_err(|e| e.to_string())?,
-        ));
-    }
-    let content_meta_js = format!(
-        "const __YEMAX_CONTENT_SCRIPTS__ = [{}];\n",
-        content_meta.join(",\n")
-    );
-
-    let shim = include_str!("../js/runtime_shim.js");
-    let bundle_data = format!("const __YEMAX_BUNDLE__ = {bundle_json};\n");
-    let generated = shim
-        .replace("__YEMAX_BUNDLE_DATA__;", &bundle_data)
-        .replace("__YEMAX_BACKGROUND_FN__;", &background_fn)
-        .replace(
-            "__YEMAX_CONTENT_FNS__;",
-            &format!("{content_fns}{content_meta_js}"),
-        );
-    if generated.contains("__YEMAX_BUNDLE_DATA__;")
-        || generated.contains("__YEMAX_BACKGROUND_FN__;")
-        || generated.contains("__YEMAX_CONTENT_FNS__;")
-    {
-        return Err("runtime_shim.js содержит неразрешённый плейсхолдер".to_string());
-    }
-    Ok(generated)
 }
 
 fn is_safe_zip_entry(name: &str) -> bool {
@@ -877,7 +634,7 @@ fn extract_extension_zip(bytes: &[u8], staging: &Path) -> Result<(), String> {
     }
     let mut total_bytes: u64 = 0;
     for index in 0..archive.len() {
-        let mut file = archive
+        let file = archive
             .by_index(index)
             .map_err(|e| format!("ошибка чтения zip-архива: {e}"))?;
         let name = file.name().replace('\\', "/");
@@ -902,22 +659,19 @@ fn extract_extension_zip(bytes: &[u8], staging: &Path) -> Result<(), String> {
             fs::create_dir_all(parent)
                 .map_err(|e| format!("не удалось создать каталог {}: {e}", parent.display()))?;
         }
-        let mut content = Vec::new();
-        (&mut file)
-            .take(EXTENSION_UPDATE_MAX_FILE_BYTES + 1)
-            .read_to_end(&mut content)
-            .map_err(|e| format!("не удалось распаковать {name}: {e}"))?;
-        if content.len() as u64 > EXTENSION_UPDATE_MAX_FILE_BYTES {
-            return Err(format!(
-                "файл {name} слишком большой для обновления расширения"
-            ));
-        }
-        total_bytes += content.len() as u64;
-        if total_bytes > EXTENSION_UPDATE_MAX_TOTAL_BYTES {
+        let remaining = EXTENSION_UPDATE_MAX_TOTAL_BYTES - total_bytes;
+        if file.size() > remaining {
             return Err("распакованный архив обновления слишком большой".to_string());
         }
-        fs::write(&target, &content)
-            .map_err(|e| format!("не удалось записать {}: {e}", target.display()))?;
+        let mut output = fs::File::create(&target)
+            .map_err(|e| format!("не удалось создать {}: {e}", target.display()))?;
+        let limit = EXTENSION_UPDATE_MAX_FILE_BYTES.min(remaining);
+        let written = std::io::copy(&mut file.take(limit + 1), &mut output)
+            .map_err(|e| format!("не удалось распаковать {name}: {e}"))?;
+        if written > limit {
+            return Err(format!("превышен лимит распаковки для {name}"));
+        }
+        total_bytes += written;
     }
     Ok(())
 }
@@ -957,61 +711,66 @@ fn install_extension_zip(bytes: &[u8], override_dir: &Path) -> Result<String, St
         fs::remove_dir_all(&staging)
             .map_err(|e| format!("не удалось очистить {}: {e}", staging.display()))?;
     }
-    fs::create_dir_all(&staging)
+    fs::create_dir(&staging)
         .map_err(|e| format!("не удалось создать {}: {e}", staging.display()))?;
 
-    if let Err(error) = extract_extension_zip(bytes, &staging) {
-        let _ = fs::remove_dir_all(&staging);
-        return Err(error);
+    let result = stage_and_install(bytes, &staging, override_dir, &backup);
+    if staging.exists() {
+        let _ = fs::remove_dir_all(staging);
     }
-    let root = match find_extension_root(&staging) {
-        Some(root) => root,
-        None => {
-            let _ = fs::remove_dir_all(&staging);
-            return Err("в архиве обновления не найден manifest.json".to_string());
-        }
-    };
-    let version = match read_manifest_version_from_dir(&root) {
-        Ok(version) => version,
-        Err(error) => {
-            let _ = fs::remove_dir_all(&staging);
-            return Err(error);
-        }
-    };
-    let current_version = read_manifest_version_from_dir(override_dir)
+    result
+}
+
+fn stage_and_install(
+    bytes: &[u8],
+    staging: &Path,
+    override_dir: &Path,
+    backup: &Path,
+) -> Result<String, String> {
+    extract_extension_zip(bytes, staging)?;
+    let root = find_extension_root(staging)
+        .ok_or_else(|| "в архиве обновления не найден manifest.json".to_string())?;
+    let version = read_manifest_version_from_dir(&root)?;
+    let installed = read_manifest_version_from_dir(override_dir)
         .unwrap_or_else(|_| EMBEDDED_EXTENSION_VERSION.to_string());
-    if !version_greater(&version, &current_version) {
-        let _ = fs::remove_dir_all(&staging);
+    let current = if version_greater(&installed, EMBEDDED_EXTENSION_VERSION) {
+        &installed
+    } else {
+        EMBEDDED_EXTENSION_VERSION
+    };
+    if !version_greater(&version, current) {
         return Err(format!(
-            "архив содержит версию {version}, она не новее установленной {current_version}"
+            "архив содержит версию {version}, она не новее установленной {current}"
         ));
     }
-    if let Err(error) = build_extension_bundle(&root) {
-        let _ = fs::remove_dir_all(&staging);
-        return Err(format!("архив обновления не прошёл проверку: {error}"));
-    }
+    build_extension_bundle(&root)
+        .map_err(|error| format!("архив обновления не прошёл проверку: {error}"))?;
 
-    let _ = fs::remove_dir_all(&backup);
     let had_old = override_dir.exists();
     if had_old {
-        if let Err(error) = fs::rename(override_dir, &backup) {
-            let _ = fs::remove_dir_all(&staging);
-            return Err(format!(
-                "не удалось сохранить старую версию расширения: {error}"
-            ));
+        if backup.exists() {
+            fs::remove_dir_all(backup)
+                .map_err(|error| format!("не удалось очистить старую резервную копию: {error}"))?;
         }
+        fs::rename(override_dir, backup)
+            .map_err(|error| format!("не удалось сохранить старую версию расширения: {error}"))?;
     }
     if let Err(error) = fs::rename(&root, override_dir) {
         if had_old {
-            let _ = fs::rename(&backup, override_dir);
+            fs::rename(backup, override_dir).map_err(|restore| {
+                format!(
+                    "сбой обновления: {error}. Восстановите копию из {}: {restore}",
+                    backup.display()
+                )
+            })?;
         }
-        let _ = fs::remove_dir_all(&staging);
         return Err(format!(
             "не удалось установить обновление расширения: {error}"
         ));
     }
-    let _ = fs::remove_dir_all(&staging);
-    let _ = fs::remove_dir_all(&backup);
+    if had_old {
+        let _ = fs::remove_dir_all(backup);
+    }
     Ok(version)
 }
 
@@ -1424,6 +1183,20 @@ mod tests {
         let bundle = build_extension_bundle(Path::new(env!("YEMAX_EXTENSION_DIR"))).unwrap();
         assert!(!bundle.contains("importScripts('archive.js')"));
         assert!(bundle.contains("yemax-archive"));
+        assert!(bundle == include_str!(concat!(env!("OUT_DIR"), "/extension_bundle.js")));
+    }
+
+    #[test]
+    fn old_override_cannot_downgrade_the_bundled_extension() {
+        let dir = unique_test_dir("downgrade");
+        let installed = dir.join("installed");
+        fs::create_dir(&installed).unwrap();
+        fs::write(installed.join("manifest.json"), r#"{"version":"0.0.1"}"#).unwrap();
+        let same_version = make_extension_zip(EMBEDDED_EXTENSION_VERSION, None);
+        assert!(install_extension_zip(&same_version, &installed).is_err());
+        assert_eq!(read_manifest_version_from_dir(&installed).unwrap(), "0.0.1");
+        assert!(!dir.join("yemax-extension-staging").exists());
+        fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
@@ -1482,6 +1255,11 @@ mod tests {
         assert!(override_script.contains("__yemaxContent0"));
 
         assert!(install_extension_zip(&zip_v1, &override_dir).is_err());
+        assert!(!override_dir
+            .parent()
+            .unwrap()
+            .join("yemax-extension-staging")
+            .exists());
 
         let zip_v2 = make_extension_zip("9999.0.1", None);
         assert_eq!(

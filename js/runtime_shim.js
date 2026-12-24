@@ -1,9 +1,3 @@
-__YEMAX_BUNDLE_DATA__;
-
-__YEMAX_BACKGROUND_FN__;
-
-__YEMAX_CONTENT_FNS__;
-
 (function () {
   if (window.top !== window) {
     return;
@@ -19,7 +13,7 @@ __YEMAX_CONTENT_FNS__;
       value: true,
       configurable: false,
       enumerable: false,
-      writable: false
+      writable: false,
     });
   } catch (error) {
     return;
@@ -32,7 +26,7 @@ __YEMAX_CONTENT_FNS__;
   let activeExtensionVersion = String(MANIFEST.version || '');
 
   function isNewerExtensionVersion(candidate, current) {
-    const parts = value => {
+    const parts = (value) => {
       const match = /^v?(\d+(?:\.\d+){0,3})$/i.exec(String(value || '').trim());
       return match && match[1].split('.').map(Number);
     };
@@ -49,8 +43,10 @@ __YEMAX_CONTENT_FNS__;
 
   function normalizeExtensionUpdateState(state) {
     if (!state || typeof state !== 'object') return state;
-    const newer = state.ok !== false && !!state.newer
-      && isNewerExtensionVersion(state.latestVersion, activeExtensionVersion);
+    const newer =
+      state.ok !== false &&
+      !!state.newer &&
+      isNewerExtensionVersion(state.latestVersion, activeExtensionVersion);
     const ret = Object.assign({}, state, { currentVersion: activeExtensionVersion, newer: newer });
     if (state.currentVersion !== activeExtensionVersion) ret.checkedAt = 0;
     if (!newer) {
@@ -61,24 +57,23 @@ __YEMAX_CONTENT_FNS__;
   }
 
   const DIAG = {
-    version: '0.1.2',
+    version: BUNDLE.desktopVersion,
     extensionVersion: String(MANIFEST.version || ''),
     blockedRequests: 0,
     blockedSamples: [],
-    nativeBridgeReady: false
+    nativeBridgeReady: false,
   };
   try {
     Object.defineProperty(window, '__YEMAX_DESKTOP_DIAG__', {
       value: DIAG,
       configurable: true,
       enumerable: false,
-      writable: false
+      writable: false,
     });
-  } catch (error) {
-  }
+  } catch (error) {}
 
   const nativeCallbacks = new Map();
-  const requestPrefix = Date.now().toString(36) + "-";
+  const requestPrefix = Date.now().toString(36) + '-';
   let nativeSeq = 0;
   let nativeWebviewHost = null;
   try {
@@ -97,8 +92,7 @@ __YEMAX_CONTENT_FNS__;
         window.chrome.webview.postMessage(payload);
         return true;
       }
-    } catch (error) {
-    }
+    } catch (error) {}
     if (window.ipc && typeof window.ipc.postMessage === 'function') {
       window.ipc.postMessage(payload);
       return true;
@@ -125,11 +119,14 @@ __YEMAX_CONTENT_FNS__;
 
   function nativeRequest(kind, data) {
     return new Promise(function (resolve, reject) {
-      const id = requestPrefix + (++nativeSeq);
-      const timeout = setTimeout(function () {
-        nativeCallbacks.delete(id);
-        reject(new Error('YeMax native request timed out'));
-      }, kind === 'install_extension_update' ? 120000 : 30000);
+      const id = requestPrefix + ++nativeSeq;
+      const timeout = setTimeout(
+        function () {
+          nativeCallbacks.delete(id);
+          reject(new Error('YeMax native request timed out'));
+        },
+        kind === 'install_extension_update' ? 120000 : 30000
+      );
       nativeCallbacks.set(id, { resolve, reject, timeout });
       try {
         const payload = JSON.stringify(Object.assign({ kind: kind, id: id }, data));
@@ -147,9 +144,13 @@ __YEMAX_CONTENT_FNS__;
 
   let extensionPageLoaded = document.readyState === 'complete';
   if (!extensionPageLoaded) {
-    window.addEventListener('load', function () {
-      extensionPageLoaded = true;
-    }, { once: true });
+    window.addEventListener(
+      'load',
+      function () {
+        extensionPageLoaded = true;
+      },
+      { once: true }
+    );
   }
   function whenPageReadyForBackground() {
     if (extensionPageLoaded || document.readyState === 'complete') {
@@ -188,25 +189,27 @@ __YEMAX_CONTENT_FNS__;
         });
       }
     }
-    return whenPageReadyForBackground().then(function () {
-      return nativeRequest('http', { url: url, headers: headers });
-    }).then(function (response) {
-      const body = String(response.body || '');
-      return {
-        ok: !!response.ok,
-        status: Number(response.status) || 0,
-        statusText: String(response.statusText || ''),
-        url: String(response.url || url),
-        text: function () {
-          return Promise.resolve(body);
-        },
-        json: function () {
-          return Promise.resolve().then(function () {
-            return JSON.parse(body);
-          });
-        }
-      };
-    });
+    return whenPageReadyForBackground()
+      .then(function () {
+        return nativeRequest('http', { url: url, headers: headers });
+      })
+      .then(function (response) {
+        const body = String(response.body || '');
+        return {
+          ok: !!response.ok,
+          status: Number(response.status) || 0,
+          statusText: String(response.statusText || ''),
+          url: String(response.url || url),
+          text: function () {
+            return Promise.resolve(body);
+          },
+          json: function () {
+            return Promise.resolve().then(function () {
+              return JSON.parse(body);
+            });
+          },
+        };
+      });
   }
 
   function createEvent() {
@@ -236,7 +239,7 @@ __YEMAX_CONTENT_FNS__;
             return undefined;
           }
         });
-      }
+      },
     };
   }
 
@@ -267,8 +270,7 @@ __YEMAX_CONTENT_FNS__;
           data = parsed;
         }
       }
-    } catch (error) {
-    }
+    } catch (error) {}
 
     function persist() {
       try {
@@ -318,9 +320,10 @@ __YEMAX_CONTENT_FNS__;
       let changed = false;
       Object.keys(items || {}).forEach(function (item) {
         const oldValue = data[item];
-        const newValue = name === 'local' && item === UPDATE_STORAGE_KEY
-          ? normalizeExtensionUpdateState(items[item])
-          : items[item];
+        const newValue =
+          name === 'local' && item === UPDATE_STORAGE_KEY
+            ? normalizeExtensionUpdateState(items[item])
+            : items[item];
         const had = Object.prototype.hasOwnProperty.call(data, item);
         if (!had || JSON.stringify(oldValue) !== JSON.stringify(newValue)) {
           changes[item] = { oldValue: oldValue, newValue: newValue };
@@ -379,7 +382,7 @@ __YEMAX_CONTENT_FNS__;
       clear: clear,
       _snapshot: function () {
         return Object.assign({}, data);
-      }
+      },
     };
   }
 
@@ -418,19 +421,26 @@ __YEMAX_CONTENT_FNS__;
       }
       const options = info || {};
       const delay = options.delayInMinutes ?? options.periodInMinutes ?? 0;
-      const scheduledTime = typeof options.when === 'number'
-        ? options.when
-        : Date.now() + delay * 60000;
-      scheduleAlarm(name, scheduledTime, typeof options.periodInMinutes === 'number' ? options.periodInMinutes : undefined);
+      const scheduledTime = typeof options.when === 'number' ? options.when : Date.now() + delay * 60000;
+      scheduleAlarm(
+        name,
+        scheduledTime,
+        typeof options.periodInMinutes === 'number' ? options.periodInMinutes : undefined
+      );
       return deliver(undefined, callback);
     },
     get: function (name, callback) {
       const timer = alarmTimers.get(name);
-      return deliver(timer ? {
-        name: name,
-        scheduledTime: timer.scheduledTime,
-        periodInMinutes: timer.periodInMinutes
-      } : undefined, callback);
+      return deliver(
+        timer
+          ? {
+              name: name,
+              scheduledTime: timer.scheduledTime,
+              periodInMinutes: timer.periodInMinutes,
+            }
+          : undefined,
+        callback
+      );
     },
     clear: function (name, callback) {
       return deliver(cancelAlarm(name), callback);
@@ -440,7 +450,7 @@ __YEMAX_CONTENT_FNS__;
       for (const name of alarmTimers.keys()) cancelAlarm(name);
       return deliver(hadAlarms, callback);
     },
-    onAlarm: alarmsOnAlarm
+    onAlarm: alarmsOnAlarm,
   };
 
   function compileRuleset(entry) {
@@ -499,7 +509,12 @@ __YEMAX_CONTENT_FNS__;
     } catch (error) {
       return false;
     }
-    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:' && parsed.protocol !== 'ws:' && parsed.protocol !== 'wss:') {
+    if (
+      parsed.protocol !== 'http:' &&
+      parsed.protocol !== 'https:' &&
+      parsed.protocol !== 'ws:' &&
+      parsed.protocol !== 'wss:'
+    ) {
       return false;
     }
     const host = parsed.hostname.toLowerCase();
@@ -565,8 +580,7 @@ __YEMAX_CONTENT_FNS__;
     XMLHttpRequest.prototype.open = function yemaxDesktopXhrOpen(method, url) {
       try {
         delete this.readyState;
-      } catch (error) {
-      }
+      } catch (error) {}
       this.__yemaxBlocked = !!url && isBlockedUrl(url);
       this.__yemaxUrl = String(url || '');
       if (this.__yemaxBlocked) {
@@ -576,10 +590,9 @@ __YEMAX_CONTENT_FNS__;
             configurable: true,
             get: function () {
               return 1;
-            }
+            },
           });
-        } catch (error) {
-        }
+        } catch (error) {}
         return undefined;
       }
       return nativeOpen.apply(this, arguments);
@@ -597,8 +610,7 @@ __YEMAX_CONTENT_FNS__;
           try {
             xhr.dispatchEvent(new Event('error'));
             xhr.dispatchEvent(new Event('loadend'));
-          } catch (error) {
-          }
+          } catch (error) {}
         }, 0);
         return undefined;
       }
@@ -616,8 +628,7 @@ __YEMAX_CONTENT_FNS__;
         }
         return nativeBeacon(url, data);
       };
-    } catch (error) {
-    }
+    } catch (error) {}
   }
 
   if (typeof window.WebSocket === 'function') {
@@ -636,8 +647,7 @@ __YEMAX_CONTENT_FNS__;
     try {
       Object.setPrototypeOf(YemaxDesktopWebSocket, NativeWebSocket);
       window.WebSocket = YemaxDesktopWebSocket;
-    } catch (error) {
-    }
+    } catch (error) {}
   }
 
   let pendingExtensionUpdate = null;
@@ -649,13 +659,15 @@ __YEMAX_CONTENT_FNS__;
     try {
       const parsed = new URL(url);
       const path = parsed.pathname.toLowerCase();
-      return parsed.protocol === 'https:'
-        && parsed.hostname === 'github.com'
-        && !parsed.port
-        && !parsed.username
-        && !parsed.password
-        && path.indexOf('/team-yemax/web/releases/download/') === 0
-        && path.endsWith('/yemax-browser.zip');
+      return (
+        parsed.protocol === 'https:' &&
+        parsed.hostname === 'github.com' &&
+        !parsed.port &&
+        !parsed.username &&
+        !parsed.password &&
+        path.indexOf('/team-yemax/web/releases/download/') === 0 &&
+        path.endsWith('/yemax-browser.zip')
+      );
     } catch (error) {
       return false;
     }
@@ -670,7 +682,7 @@ __YEMAX_CONTENT_FNS__;
     if (state.newer && isExtensionUpdateAssetUrl(state.assetUrl)) {
       pendingExtensionUpdate = {
         assetUrl: state.assetUrl,
-        latestVersion: state.latestVersion || ''
+        latestVersion: state.latestVersion || '',
       };
       return Object.assign({}, state, { runtimeUpdate: true });
     }
@@ -695,9 +707,13 @@ __YEMAX_CONTENT_FNS__;
       pendingExtensionUpdate = null;
       localStorageArea.set({
         [UPDATE_STORAGE_KEY]: {
-          ok: true, currentVersion: activeExtensionVersion, latestVersion: activeExtensionVersion,
-          newer: false, runtimeUpdate: false, checkedAt: 0
-        }
+          ok: true,
+          currentVersion: activeExtensionVersion,
+          latestVersion: activeExtensionVersion,
+          newer: false,
+          runtimeUpdate: false,
+          checkedAt: 0,
+        },
       });
       return result;
     });
@@ -708,8 +724,7 @@ __YEMAX_CONTENT_FNS__;
     console.error('[YeMax] extension update failed', error);
     try {
       window.alert('Не удалось установить обновление расширения YeMax:\n' + message);
-    } catch (alertError) {
-    }
+    } catch (alertError) {}
   }
 
   const nativeWindowOpen = typeof window.open === 'function' ? window.open.bind(window) : null;
@@ -752,9 +767,11 @@ __YEMAX_CONTENT_FNS__;
       return updatePromise;
     }
 
-    const isUpdateQuery = !!(message && typeof message === 'object' && (
-      message.type === 'yemax:get-update-state' || message.type === 'yemax:check-updates'
-    ));
+    const isUpdateQuery = !!(
+      message &&
+      typeof message === 'object' &&
+      (message.type === 'yemax:get-update-state' || message.type === 'yemax:check-updates')
+    );
     const finalizeResponse = function (value) {
       return isUpdateQuery ? enhanceUpdateState(value) : value;
     };
@@ -800,7 +817,9 @@ __YEMAX_CONTENT_FNS__;
       if (!asyncPending && !responded) {
         responded = true;
         Promise.resolve().then(function () {
-          chromeShim.runtime.lastError = { message: 'Could not establish connection. Receiving end does not exist.' };
+          chromeShim.runtime.lastError = {
+            message: 'Could not establish connection. Receiving end does not exist.',
+          };
           try {
             callback(undefined);
           } catch (error) {
@@ -851,22 +870,22 @@ __YEMAX_CONTENT_FNS__;
       onMessage: runtimeOnMessage,
       onInstalled: runtimeOnInstalled,
       onStartup: runtimeOnStartup,
-      onUpdateAvailable: runtimeOnUpdateAvailable
+      onUpdateAvailable: runtimeOnUpdateAvailable,
     },
     storage: {
       sync: {
         get: syncStorage.get,
         set: syncStorage.set,
         remove: syncStorage.remove,
-        clear: syncStorage.clear
+        clear: syncStorage.clear,
       },
       local: {
         get: localStorageArea.get,
         set: localStorageArea.set,
         remove: localStorageArea.remove,
-        clear: localStorageArea.clear
+        clear: localStorageArea.clear,
       },
-      onChanged: storageOnChanged
+      onChanged: storageOnChanged,
     },
     alarms: alarms,
     declarativeNetRequest: {
@@ -886,8 +905,8 @@ __YEMAX_CONTENT_FNS__;
       },
       getEnabledRulesets: function (callback) {
         return deliver(Array.from(enabledRulesets), callback);
-      }
-    }
+      },
+    },
   };
 
   try {
@@ -899,13 +918,12 @@ __YEMAX_CONTENT_FNS__;
             value: chromeShim[key],
             configurable: true,
             enumerable: false,
-            writable: true
+            writable: true,
           });
         } catch (error) {
           try {
             existingChrome[key] = chromeShim[key];
-          } catch (innerError) {
-          }
+          } catch (innerError) {}
         }
       });
     } else {
@@ -914,17 +932,15 @@ __YEMAX_CONTENT_FNS__;
           value: chromeShim,
           configurable: true,
           enumerable: true,
-          writable: true
+          writable: true,
         });
       } catch (error) {
         try {
           window.chrome = chromeShim;
-        } catch (innerError) {
-        }
+        } catch (innerError) {}
       }
     }
-  } catch (error) {
-  }
+  } catch (error) {}
 
   function injectStyles() {
     if (document.getElementById('yemax-extension-styles')) {
@@ -979,9 +995,13 @@ __YEMAX_CONTENT_FNS__;
     }
     const eventName = script.runAt === 'document_end' ? 'DOMContentLoaded' : 'load';
     const target = eventName === 'load' ? window : document;
-    target.addEventListener(eventName, function () {
-      runContentScript(script);
-    }, { once: true });
+    target.addEventListener(
+      eventName,
+      function () {
+        runContentScript(script);
+      },
+      { once: true }
+    );
   }
 
   function whenDocumentElementReady(callback) {
@@ -1012,9 +1032,10 @@ __YEMAX_CONTENT_FNS__;
   }
 
   try {
-    window.dispatchEvent(new CustomEvent('yemax:desktop-extension-ready', {
-      detail: { version: DIAG.extensionVersion }
-    }));
-  } catch (error) {
-  }
+    window.dispatchEvent(
+      new CustomEvent('yemax:desktop-extension-ready', {
+        detail: { version: DIAG.extensionVersion },
+      })
+    );
+  } catch (error) {}
 })();

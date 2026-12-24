@@ -3,16 +3,17 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const vm = require('node:vm');
 
-const source = fs.readFileSync(require.resolve('../js/runtime_shim.js'), 'utf8')
-  .replace('__YEMAX_BUNDLE_DATA__;', 'const __YEMAX_BUNDLE__ = {};')
-  .replace('__YEMAX_BACKGROUND_FN__;', '')
-  .replace('__YEMAX_CONTENT_FNS__;', 'const __YEMAX_CONTENT_SCRIPTS__ = [];');
+const source = fs.readFileSync(require.resolve('../js/runtime_shim.js'), 'utf8');
 
 function setup() {
   const timers = new Map();
   const messages = [];
   const page = {
-    console, URL, navigator: {},
+    __YEMAX_BUNDLE__: {},
+    __YEMAX_CONTENT_SCRIPTS__: [],
+    console,
+    URL,
+    navigator: {},
     location: new URL('https://web.max.ru/'),
     document: {
       readyState: 'complete',
@@ -20,12 +21,12 @@ function setup() {
       createElement: () => ({}),
       getElementById: () => null,
     },
-    ipc: { postMessage: value => messages.push(JSON.parse(value)) },
+    ipc: { postMessage: (value) => messages.push(JSON.parse(value)) },
     setTimeout(fn, delay) {
       timers.set(fn, delay);
       return fn;
     },
-    clearTimeout: fn => timers.delete(fn),
+    clearTimeout: (fn) => timers.delete(fn),
     setInterval: assert.fail,
     clearInterval: assert.fail,
     __yemaxBackground(chrome, fetch) {
@@ -45,7 +46,7 @@ function setup() {
 test('alarms release one-shot timers and cancel periodic timers', async () => {
   const { alarms, timers, fire } = setup();
   const fired = [];
-  alarms.onAlarm.addListener(alarm => fired.push(alarm.name));
+  alarms.onAlarm.addListener((alarm) => fired.push(alarm.name));
   await alarms.create('once', { delayInMinutes: 1 });
   fire();
   assert.equal(await alarms.get('once'), undefined);

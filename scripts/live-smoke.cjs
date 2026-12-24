@@ -8,13 +8,21 @@ if (!port) {
 
 function getJson(url) {
   return new Promise((resolve, reject) => {
-    http.get(url, (res) => {
-      let data = '';
-      res.on('data', (chunk) => { data += chunk; });
-      res.on('end', () => {
-        try { resolve(JSON.parse(data)); } catch (error) { reject(error); }
-      });
-    }).on('error', reject);
+    http
+      .get(url, (res) => {
+        let data = '';
+        res.on('data', (chunk) => {
+          data += chunk;
+        });
+        res.on('end', () => {
+          try {
+            resolve(JSON.parse(data));
+          } catch (error) {
+            reject(error);
+          }
+        });
+      })
+      .on('error', reject);
   });
 }
 
@@ -61,7 +69,9 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
   let ready = false;
   for (let attempt = 0; attempt < 60; attempt++) {
-    ready = await evaluate(`!!(window.__YEMAX_EXTENSION_BOOTSTRAPPED__ && window.__YEMENYU_CONTENT_LOADED__ && window.__YEMAX_DESKTOP_DIAG__)`);
+    ready = await evaluate(
+      `!!(window.__YEMAX_EXTENSION_BOOTSTRAPPED__ && window.__YEMENYU_CONTENT_LOADED__ && window.__YEMAX_DESKTOP_DIAG__)`
+    );
     if (ready) break;
     await sleep(500);
   }
@@ -70,7 +80,9 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
   }
 
   for (let attempt = 0; attempt < 20; attempt++) {
-    const bridge = await evaluate(`!!(window.__YEMAX_DESKTOP_DIAG__ && window.__YEMAX_DESKTOP_DIAG__.nativeBridgeReady)`);
+    const bridge = await evaluate(
+      `!!(window.__YEMAX_DESKTOP_DIAG__ && window.__YEMAX_DESKTOP_DIAG__.nativeBridgeReady)`
+    );
     if (bridge) break;
     await sleep(500);
   }
@@ -101,29 +113,55 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
   })()`);
 
   const failures = [];
-  const assert = (condition, message) => { if (!condition) failures.push(message); };
+  const assert = (condition, message) => {
+    if (!condition) failures.push(message);
+  };
   assert(state.bootstrapped, 'bundle bootstrap flag is missing');
   assert(state.pageGuard, 'page-guard.js did not run in page world');
   assert(state.contentLoaded, 'content.js did not initialize');
   assert(state.styleEl && state.styleLen > 1000, 'content.css was not injected');
-  assert(/^Mozilla\/5\.0 .*Firefox\//.test(state.userAgent), 'page-guard did not override navigator.userAgent');
+  assert(
+    /^Mozilla\/5\.0 .*Firefox\//.test(state.userAgent),
+    'page-guard did not override navigator.userAgent'
+  );
   assert(/^\d+\.\d+\.\d+/.test(state.manifestVersion), 'manifest version is unavailable');
-  assert(state.supporterUrl.startsWith('data:image/gif;base64,'), 'web-accessible supporter image is not embedded');
-  assert(state.diag && state.diag.nativeBridgeReady === true, 'native HTTP bridge was not used by background.js');
-  assert(state.diag && state.diag.extensionVersion === state.manifestVersion, 'diagnostic version does not match embedded manifest');
-  assert(state.storage && typeof state.storage.antiAnalytics === 'boolean', 'chrome.storage.sync shim returned no defaults');
-  assert(state.updateState && typeof state.updateState === 'object', 'background onMessage (get-update-state) did not respond');
+  assert(
+    state.supporterUrl.startsWith('data:image/gif;base64,'),
+    'web-accessible supporter image is not embedded'
+  );
+  assert(
+    state.diag && state.diag.nativeBridgeReady === true,
+    'native HTTP bridge was not used by background.js'
+  );
+  assert(
+    state.diag && state.diag.extensionVersion === state.manifestVersion,
+    'diagnostic version does not match embedded manifest'
+  );
+  assert(
+    state.storage && typeof state.storage.antiAnalytics === 'boolean',
+    'chrome.storage.sync shim returned no defaults'
+  );
+  assert(
+    state.updateState && typeof state.updateState === 'object',
+    'background onMessage (get-update-state) did not respond'
+  );
   assert(state.badges && state.badges.hasBadgesObject, 'background onMessage (get-badges) did not respond');
 
-  console.log(JSON.stringify({
-    href: state.href,
-    manifestVersion: state.manifestVersion,
-    styleLen: state.styleLen,
-    userAgent: state.userAgent,
-    blockedRequests: state.diag ? state.diag.blockedRequests : null,
-    updateState: state.updateState ? { ok: state.updateState.ok, error: state.updateState.error } : null,
-    badges: state.badges
-  }, null, 2));
+  console.log(
+    JSON.stringify(
+      {
+        href: state.href,
+        manifestVersion: state.manifestVersion,
+        styleLen: state.styleLen,
+        userAgent: state.userAgent,
+        blockedRequests: state.diag ? state.diag.blockedRequests : null,
+        updateState: state.updateState ? { ok: state.updateState.ok, error: state.updateState.error } : null,
+        badges: state.badges,
+      },
+      null,
+      2
+    )
+  );
 
   ws.close();
   if (failures.length) {
