@@ -4,7 +4,7 @@
 
 # YeMax Desktop
 
-**Неофициальное приложение для MAX Web под Windows, Linux и macOS**
+**Неофициальная модификация для MAX Web под Windows, Linux и macOS**
 
 [![Rust](https://img.shields.io/badge/Rust-1.92+-A4482B?style=for-the-badge&logo=rust&logoColor=white)](Cargo.toml)
 [![Tao](https://img.shields.io/badge/Tao-4285F4?style=for-the-badge)](https://github.com/tauri-apps/tao)
