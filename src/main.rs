@@ -59,11 +59,48 @@ struct BridgeRequest {
     headers: HashMap<String, String>,
 }
 
-fn main() {
-    #[cfg(windows)]
-    if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--after-update")) {
-        std::thread::sleep(Duration::from_secs(2));
+fn lock_instance(path: &Path, after_update: bool) -> std::io::Result<Option<fs::File>> {
+    let file = fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(path)?;
+    let start = Instant::now();
+    loop {
+        match file.try_lock() {
+            Ok(()) => return Ok(Some(file)),
+            Err(fs::TryLockError::WouldBlock) => {
+                if !after_update || start.elapsed() >= Duration::from_secs(10) {
+                    return Ok(None);
+                }
+                std::thread::sleep(Duration::from_millis(100));
+            }
+            Err(fs::TryLockError::Error(error)) => return Err(error),
+        }
     }
+}
+
+fn acquire_instance() -> std::io::Result<Option<fs::File>> {
+    let dir = dirs::data_local_dir()
+        .or_else(dirs::home_dir)
+        .ok_or_else(|| std::io::Error::other("No user data directory"))?
+        .join("YeMax");
+    fs::create_dir_all(&dir)?;
+    let after_update = std::env::args_os().nth(1).as_deref()
+        == Some(std::ffi::OsStr::new("--after-update"));
+    lock_instance(&dir.join("instance.lock"), after_update)
+}
+
+fn main() {
+    let _instance = match acquire_instance() {
+        Ok(Some(file)) => file,
+        Ok(None) => return,
+        Err(error) => {
+            eprintln!("YeMax instance lock: {error}");
+            std::process::exit(1);
+        }
+    };
     if let Err(error) = run() {
         eprintln!("YeMax Desktop failed to start: {error}");
         #[cfg(windows)]
@@ -505,30 +542,19 @@ fn extension_update_dir(data_dir: &Path) -> PathBuf {
 }
 
 fn schedule_relaunch(exe: &Path) {
+    let mut command = std::process::Command::new(exe);
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
         const CREATE_NO_WINDOW: u32 = 0x08000000;
-        let _ = std::process::Command::new(exe)
-            .arg("--after-update")
-            .creation_flags(CREATE_NO_WINDOW)
-            .stdin(std::process::Stdio::null())
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            .spawn();
+        command.creation_flags(CREATE_NO_WINDOW);
     }
-    #[cfg(not(windows))]
-    {
-        let _ = std::process::Command::new("sh")
-            .arg("-c")
-            .arg("sleep 2; exec \"$1\"")
-            .arg("yemax-relaunch")
-            .arg(exe)
-            .stdin(std::process::Stdio::null())
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            .spawn();
-    }
+    let _ = command
+        .arg("--after-update")
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn();
 }
 
 fn version_parts(value: &str) -> Vec<u64> {
@@ -1275,6 +1301,42 @@ fn read_limited_body(response: ureq::Response) -> Result<String, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn duplicate_process_is_blocked_until_exit() {
+        const PROBE: &str = "YEMAX_TEST_INSTANCE_PATH";
+        if let Some(path) = std::env::var_os(PROBE) {
+            assert!(lock_instance(Path::new(&path), false).unwrap().is_none());
+            return;
+        }
+        let dir = unique_test_dir("instance");
+        let path = dir.join("instance.lock");
+        let first = lock_instance(&path, false).unwrap().unwrap();
+        let child = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "tests::duplicate_process_is_blocked_until_exit"])
+            .env(PROBE, &path)
+            .output()
+            .unwrap();
+        assert!(child.status.success());
+        assert!(String::from_utf8_lossy(&child.stdout).contains("1 passed"));
+        drop(first);
+        assert!(lock_instance(&path, false).unwrap().is_some());
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn update_relaunch_waits_for_previous_instance() {
+        let dir = unique_test_dir("relaunch");
+        let path = dir.join("instance.lock");
+        let first = lock_instance(&path, false).unwrap().unwrap();
+        let release = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(150));
+            drop(first);
+        });
+        assert!(lock_instance(&path, true).unwrap().is_some());
+        release.join().unwrap();
+        fs::remove_dir_all(dir).unwrap();
+    }
 
     #[test]
     fn bridge_allows_only_the_two_read_only_feeds() {
