@@ -206,9 +206,7 @@ fn run() -> Result<(), String> {
                 if tray.is_some() && tray::available() {
                     window.set_visible(false);
                 } else {
-                    exiting = true;
-                    *control_flow = ControlFlow::Exit;
-                    return;
+                    window.set_minimized(true);
                 }
             }
             #[cfg(target_os = "macos")]

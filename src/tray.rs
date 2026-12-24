@@ -130,7 +130,7 @@ impl Tray {
             &auto,
             &hidden,
             &PredefinedMenuItem::separator(),
-            &MenuItem::with_id("quit", "Выйти", true, None),
+            &MenuItem::with_id("quit", "Выход", true, None),
         ])?;
         let icon = TrayIconBuilder::new()
             .with_tooltip("YeMax")
