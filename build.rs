@@ -1,3 +1,6 @@
+#[path = "src/resource.rs"]
+mod resource;
+
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -7,11 +10,15 @@ fn main() {
     let extension_dir = std::env::var_os("YEMAX_EXTENSION_DIR")
         .map(PathBuf::from)
         .unwrap_or_else(|| desktop_dir.join("../web/yemenyu"));
-    println!("cargo:rustc-env=YEMAX_EXTENSION_DIR={}", extension_dir.display());
+    println!(
+        "cargo:rustc-env=YEMAX_EXTENSION_DIR={}",
+        extension_dir.display()
+    );
     let manifest_dir = extension_dir.canonicalize().unwrap_or(extension_dir);
     let out_dir = PathBuf::from(std::env::var("OUT_DIR").unwrap());
 
     println!("cargo:rerun-if-changed=build.rs");
+    println!("cargo:rerun-if-changed=src/resource.rs");
     println!("cargo:rerun-if-changed=js/runtime_shim.js");
     println!("cargo:rerun-if-changed={}", manifest_dir.display());
 
@@ -140,7 +147,9 @@ fn main() {
                     .unwrap_or(false)
             });
             if !only_app {
-                panic!("web_accessible_resources must target only https://web.max.ru/: {matches:?}");
+                panic!(
+                    "web_accessible_resources must target only https://web.max.ru/: {matches:?}"
+                );
             }
             if let Some(list) = group.get("resources").and_then(|v| v.as_array()) {
                 for res in list {
@@ -149,9 +158,7 @@ fn main() {
                     watched.push(path.clone());
                     let bytes = fs::read(&path)
                         .unwrap_or_else(|e| panic!("cannot read {}: {e}", path.display()));
-                    let mime = mime_for(rel);
-                    let encoded = base64_encode(&bytes);
-                    resources.insert(rel.to_string(), serde_json::Value::String(format!("data:{mime};base64,{encoded}")));
+                    resources.insert(rel.to_string(), resource::data_url(rel, &bytes).into());
                 }
             }
         }
@@ -238,15 +245,24 @@ fn main() {
             js_string(run_at)
         ));
     }
-    let content_meta_js = format!("const __YEMAX_CONTENT_SCRIPTS__ = [{}];\n", content_meta.join(",\n"));
+    let content_meta_js = format!(
+        "const __YEMAX_CONTENT_SCRIPTS__ = [{}];\n",
+        content_meta.join(",\n")
+    );
 
     let bundle_data = format!("const __YEMAX_BUNDLE__ = {bundle_json};\n");
     let generated = shim
         .replace("__YEMAX_BUNDLE_DATA__;", &bundle_data)
         .replace("__YEMAX_BACKGROUND_FN__;", &background_fn)
-        .replace("__YEMAX_CONTENT_FNS__;", &format!("{content_fns}{content_meta_js}"));
+        .replace(
+            "__YEMAX_CONTENT_FNS__;",
+            &format!("{content_fns}{content_meta_js}"),
+        );
 
-    if generated.contains("__YEMAX_BUNDLE_DATA__;") || generated.contains("__YEMAX_BACKGROUND_FN__;") || generated.contains("__YEMAX_CONTENT_FNS__;") {
+    if generated.contains("__YEMAX_BUNDLE_DATA__;")
+        || generated.contains("__YEMAX_BACKGROUND_FN__;")
+        || generated.contains("__YEMAX_CONTENT_FNS__;")
+    {
         panic!("runtime_shim.js still contains an unresolved build placeholder");
     }
 
@@ -261,7 +277,10 @@ fn main() {
 
 #[cfg(windows)]
 fn embed_windows_resources(desktop_dir: &Path) {
-    let icon = desktop_dir.join("packaging").join("assets").join("icon.ico");
+    let icon = desktop_dir
+        .join("packaging")
+        .join("assets")
+        .join("icon.ico");
     println!("cargo:rerun-if-changed={}", icon.display());
     if !icon.exists() {
         println!(
@@ -301,37 +320,6 @@ fn strip_bom(value: &str) -> String {
     value.trim_start_matches('\u{feff}').to_string()
 }
 
-fn mime_for(path: &str) -> &'static str {
-    match path.rsplit('.').next().unwrap_or("").to_ascii_lowercase().as_str() {
-        "gif" => "image/gif",
-        "png" => "image/png",
-        "jpg" | "jpeg" => "image/jpeg",
-        "svg" => "image/svg+xml",
-        "css" => "text/css",
-        "js" => "text/javascript",
-        "json" => "application/json",
-        "woff2" => "font/woff2",
-        "woff" => "font/woff",
-        _ => "application/octet-stream",
-    }
-}
-
 fn js_string(value: &str) -> String {
     serde_json::to_string(value).expect("serialize string")
-}
-
-fn base64_encode(input: &[u8]) -> String {
-    const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-    let mut out = String::with_capacity((input.len() + 2) / 3 * 4);
-    for chunk in input.chunks(3) {
-        let b0 = chunk[0] as u32;
-        let b1 = *chunk.get(1).unwrap_or(&0) as u32;
-        let b2 = *chunk.get(2).unwrap_or(&0) as u32;
-        let triple = (b0 << 16) | (b1 << 8) | b2;
-        out.push(TABLE[((triple >> 18) & 0x3F) as usize] as char);
-        out.push(TABLE[((triple >> 12) & 0x3F) as usize] as char);
-        out.push(if chunk.len() > 1 { TABLE[((triple >> 6) & 0x3F) as usize] as char } else { '=' });
-        out.push(if chunk.len() > 2 { TABLE[(triple & 0x3F) as usize] as char } else { '=' });
-    }
-    out
 }

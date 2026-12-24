@@ -159,6 +159,7 @@ jobs:
             echo "Expected v$version"
             exit 1
           fi
+      - run: node --test scripts/runtime-shim.test.cjs
       - run: cargo test --locked
       - run: cargo build --locked --release
       - run: bash packaging/build-all.sh

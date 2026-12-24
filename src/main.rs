@@ -1,5 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod resource;
 mod tray;
 
 use std::collections::HashMap;
@@ -87,8 +88,8 @@ fn acquire_instance() -> std::io::Result<Option<fs::File>> {
         .ok_or_else(|| std::io::Error::other("No user data directory"))?
         .join("YeMax");
     fs::create_dir_all(&dir)?;
-    let after_update = std::env::args_os().nth(1).as_deref()
-        == Some(std::ffi::OsStr::new("--after-update"));
+    let after_update =
+        std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--after-update"));
     lock_instance(&dir.join("instance.lock"), after_update)
 }
 
@@ -330,7 +331,8 @@ fn show_message_box(title: &str, text: &str, is_error: bool) {
     use std::ffi::c_void;
     #[link(name = "user32")]
     unsafe extern "system" {
-        fn MessageBoxW(hwnd: *mut c_void, text: *const u16, caption: *const u16, flags: u32) -> i32;
+        fn MessageBoxW(hwnd: *mut c_void, text: *const u16, caption: *const u16, flags: u32)
+            -> i32;
     }
     let text_wide: Vec<u16> = text.encode_utf16().chain(std::iter::once(0)).collect();
     let title_wide: Vec<u16> = title.encode_utf16().chain(std::iter::once(0)).collect();
@@ -484,9 +486,13 @@ fn app_pixels() -> Option<(Vec<u8>, u32, u32)> {
 
 fn is_vk_auth(url: &str) -> bool {
     Url::parse(url).is_ok_and(|u| {
-        u.scheme() == "https" && u.port().is_none() && u.host_str().is_some_and(|host| {
-            ["vk.com", "vk.ru", "vkcaptcha.ru"].iter().any(|domain| host == *domain || host.ends_with(&format!(".{domain}")))
-        })
+        u.scheme() == "https"
+            && u.port().is_none()
+            && u.host_str().is_some_and(|host| {
+                ["vk.com", "vk.ru", "vkcaptcha.ru"]
+                    .iter()
+                    .any(|domain| host == *domain || host.ends_with(&format!(".{domain}")))
+            })
     })
 }
 
@@ -604,18 +610,18 @@ fn read_manifest_version_from_dir(dir: &Path) -> Result<String, String> {
 }
 
 fn load_initial_extension_script(override_dir: &Path) -> String {
-    let embedded = include_str!(concat!(env!("OUT_DIR"), "/extension_bundle.js")).to_string();
+    const EMBEDDED: &str = include_str!(concat!(env!("OUT_DIR"), "/extension_bundle.js"));
     let Ok(installed_version) = read_manifest_version_from_dir(override_dir) else {
-        return embedded;
+        return EMBEDDED.to_owned();
     };
     if !version_greater(&installed_version, EMBEDDED_EXTENSION_VERSION) {
-        return embedded;
+        return EMBEDDED.to_owned();
     }
     match build_extension_bundle(override_dir) {
         Ok(script) => script,
         Err(error) => {
             eprintln!("[YeMax] ignoring invalid extension override: {error}");
-            embedded
+            EMBEDDED.to_owned()
         }
     }
 }
@@ -634,52 +640,6 @@ fn safe_join_relative(root: &Path, relative: &str) -> Result<PathBuf, String> {
         }
     }
     Ok(root.join(rel_path))
-}
-
-fn mime_for_path(path: &str) -> &'static str {
-    match path
-        .rsplit('.')
-        .next()
-        .unwrap_or("")
-        .to_ascii_lowercase()
-        .as_str()
-    {
-        "gif" => "image/gif",
-        "png" => "image/png",
-        "jpg" | "jpeg" => "image/jpeg",
-        "svg" => "image/svg+xml",
-        "css" => "text/css",
-        "js" => "text/javascript",
-        "json" => "application/json",
-        "woff2" => "font/woff2",
-        "woff" => "font/woff",
-        _ => "application/octet-stream",
-    }
-}
-
-fn base64_encode_bytes(input: &[u8]) -> String {
-    const TABLE: &[u8; 64] =
-        b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-    let mut output = String::with_capacity((input.len() + 2) / 3 * 4);
-    for chunk in input.chunks(3) {
-        let b0 = chunk[0] as u32;
-        let b1 = *chunk.get(1).unwrap_or(&0) as u32;
-        let b2 = *chunk.get(2).unwrap_or(&0) as u32;
-        let triple = (b0 << 16) | (b1 << 8) | b2;
-        output.push(TABLE[((triple >> 18) & 0x3F) as usize] as char);
-        output.push(TABLE[((triple >> 12) & 0x3F) as usize] as char);
-        output.push(if chunk.len() > 1 {
-            TABLE[((triple >> 6) & 0x3F) as usize] as char
-        } else {
-            '='
-        });
-        output.push(if chunk.len() > 2 {
-            TABLE[(triple & 0x3F) as usize] as char
-        } else {
-            '='
-        });
-    }
-    output
 }
 
 fn build_extension_bundle(root: &Path) -> Result<String, String> {
@@ -787,7 +747,10 @@ fn build_extension_bundle(root: &Path) -> Result<String, String> {
                 .map(|arr| arr.iter().filter_map(|m| m.as_str()).collect())
                 .unwrap_or_default();
             if !matches.iter().all(|m| m.starts_with("https://web.max.ru/")) {
-                return Err("web_accessible_resources должен быть нацелен только на https://web.max.ru/".to_string());
+                return Err(
+                    "web_accessible_resources должен быть нацелен только на https://web.max.ru/"
+                        .to_string(),
+                );
             }
             if let Some(list) = group.get("resources").and_then(|v| v.as_array()) {
                 for res in list {
@@ -797,14 +760,7 @@ fn build_extension_bundle(root: &Path) -> Result<String, String> {
                     let path = safe_join_relative(root, rel)?;
                     let bytes = fs::read(&path)
                         .map_err(|e| format!("не удалось прочитать {}: {e}", path.display()))?;
-                    let encoded = base64_encode_bytes(&bytes);
-                    resources.insert(
-                        rel.to_string(),
-                        serde_json::Value::String(format!(
-                            "data:{};base64,{encoded}",
-                            mime_for_path(rel)
-                        )),
-                    );
+                    resources.insert(rel.to_string(), resource::data_url(rel, &bytes).into());
                 }
             }
         }
@@ -850,7 +806,8 @@ fn build_extension_bundle(root: &Path) -> Result<String, String> {
     );
     let import = "importScripts('archive.js');";
     if background_source.contains(import) {
-        let archive = fs::read_to_string(root.join("archive.js")).map_err(|e| format!("archive.js: {e}"))?;
+        let archive =
+            fs::read_to_string(root.join("archive.js")).map_err(|e| format!("archive.js: {e}"))?;
         background_fn.push_str(&background_source.replace(import, &archive));
     } else {
         background_fn.push_str(&background_source);
@@ -888,7 +845,10 @@ fn build_extension_bundle(root: &Path) -> Result<String, String> {
             "__YEMAX_CONTENT_FNS__;",
             &format!("{content_fns}{content_meta_js}"),
         );
-    if generated.contains("__YEMAX_BUNDLE_DATA__;") || generated.contains("__YEMAX_BACKGROUND_FN__;") || generated.contains("__YEMAX_CONTENT_FNS__;") {
+    if generated.contains("__YEMAX_BUNDLE_DATA__;")
+        || generated.contains("__YEMAX_BACKGROUND_FN__;")
+        || generated.contains("__YEMAX_CONTENT_FNS__;")
+    {
         return Err("runtime_shim.js содержит неразрешённый плейсхолдер".to_string());
     }
     Ok(generated)
@@ -933,7 +893,9 @@ fn extract_extension_zip(bytes: &[u8], staging: &Path) -> Result<(), String> {
             continue;
         }
         if file.size() > EXTENSION_UPDATE_MAX_FILE_BYTES {
-            return Err(format!("файл {name} слишком большой для обновления расширения"));
+            return Err(format!(
+                "файл {name} слишком большой для обновления расширения"
+            ));
         }
         let target = staging.join(&name);
         if let Some(parent) = target.parent() {
@@ -946,7 +908,9 @@ fn extract_extension_zip(bytes: &[u8], staging: &Path) -> Result<(), String> {
             .read_to_end(&mut content)
             .map_err(|e| format!("не удалось распаковать {name}: {e}"))?;
         if content.len() as u64 > EXTENSION_UPDATE_MAX_FILE_BYTES {
-            return Err(format!("файл {name} слишком большой для обновления расширения"));
+            return Err(format!(
+                "файл {name} слишком большой для обновления расширения"
+            ));
         }
         total_bytes += content.len() as u64;
         if total_bytes > EXTENSION_UPDATE_MAX_TOTAL_BYTES {
@@ -1032,7 +996,9 @@ fn install_extension_zip(bytes: &[u8], override_dir: &Path) -> Result<String, St
     if had_old {
         if let Err(error) = fs::rename(override_dir, &backup) {
             let _ = fs::remove_dir_all(&staging);
-            return Err(format!("не удалось сохранить старую версию расширения: {error}"));
+            return Err(format!(
+                "не удалось сохранить старую версию расширения: {error}"
+            ));
         }
     }
     if let Err(error) = fs::rename(&root, override_dir) {
@@ -1040,7 +1006,9 @@ fn install_extension_zip(bytes: &[u8], override_dir: &Path) -> Result<String, St
             let _ = fs::rename(&backup, override_dir);
         }
         let _ = fs::remove_dir_all(&staging);
-        return Err(format!("не удалось установить обновление расширения: {error}"));
+        return Err(format!(
+            "не удалось установить обновление расширения: {error}"
+        ));
     }
     let _ = fs::remove_dir_all(&staging);
     let _ = fs::remove_dir_all(&backup);
@@ -1051,7 +1019,11 @@ fn is_allowed_extension_update_url(url: &str) -> bool {
     let Ok(parsed) = Url::parse(url) else {
         return false;
     };
-    if parsed.scheme() != "https" || parsed.username() != "" || parsed.password().is_some() || parsed.port().is_some() {
+    if parsed.scheme() != "https"
+        || parsed.username() != ""
+        || parsed.password().is_some()
+        || parsed.port().is_some()
+    {
         return false;
     }
     if parsed.host_str() != Some("github.com") {
@@ -1168,17 +1140,16 @@ fn is_allowed_bridge_url(url: &str) -> bool {
     if parsed.scheme() != "https" || parsed.username() != "" || parsed.password().is_some() {
         return false;
     }
-    match (parsed.host_str(), parsed.path()) {
+    matches!(
+        (parsed.host_str(), parsed.path()),
         (
             Some("hub.mos.ru"),
-            "/ratcraft/max-badges/raw/main/badges.txt",
-        ) => true,
-        (
+            "/ratcraft/max-badges/raw/main/badges.txt"
+        ) | (
             Some("api.github.com"),
-            "/repos/Team-YeMax/web/releases/latest",
-        ) => true,
-        _ => false,
-    }
+            "/repos/Team-YeMax/web/releases/latest"
+        )
+    )
 }
 
 fn handle_bridge_message(body: &str, proxy: EventLoopProxy<UserEvent>, extension_dir: PathBuf) {
@@ -1188,54 +1159,30 @@ fn handle_bridge_message(body: &str, proxy: EventLoopProxy<UserEvent>, extension
     if request.id.is_empty() {
         return;
     }
-    match request.kind.as_str() {
-        "http" => {
-            std::thread::spawn(move || {
-                let payload = match fetch_bridge(&request) {
-                    Ok(response) => response,
-                    Err(error) => json!({
-                        "id": request.id,
-                        "error": error,
-                    }),
-                };
-                let script = format!(
-                    "window.__YEMAX_NATIVE_DELIVER__ && window.__YEMAX_NATIVE_DELIVER__({});",
-                    payload
-                );
-                let _ = proxy.send_event(UserEvent::HttpResponse(script));
-            });
-        }
-        "install_extension_update" => {
-            std::thread::spawn(move || {
-                let (script, installed) = match install_extension_update(&request.url, &extension_dir)
-                {
-                    Ok(mut value) => {
-                        if let Some(object) = value.as_object_mut() {
-                            object.insert("id".to_string(), json!(request.id));
-                        }
-                        let script = format!(
-                            "window.__YEMAX_NATIVE_DELIVER__ && window.__YEMAX_NATIVE_DELIVER__({});",
-                            value
-                        );
-                        (script, true)
-                    }
-                    Err(error) => {
-                        let payload = json!({
-                            "id": request.id,
-                            "error": error,
-                        });
-                        let script = format!(
-                            "window.__YEMAX_NATIVE_DELIVER__ && window.__YEMAX_NATIVE_DELIVER__({});",
-                            payload
-                        );
-                        (script, false)
-                    }
-                };
-                let _ = proxy.send_event(UserEvent::ExtensionUpdateResult { script, installed });
-            });
-        }
-        _ => {}
-    }
+    let update = match request.kind.as_str() {
+        "http" => false,
+        "install_extension_update" => true,
+        _ => return,
+    };
+    std::thread::spawn(move || {
+        let result = if update {
+            install_extension_update(&request.url, &extension_dir)
+        } else {
+            fetch_bridge(&request)
+        };
+        let installed = update && result.is_ok();
+        let mut payload = result.unwrap_or_else(|error| json!({ "error": error }));
+        payload["id"] = request.id.into();
+        let script = format!(
+            "window.__YEMAX_NATIVE_DELIVER__ && window.__YEMAX_NATIVE_DELIVER__({payload});"
+        );
+        let event = if update {
+            UserEvent::ExtensionUpdateResult { script, installed }
+        } else {
+            UserEvent::HttpResponse(script)
+        };
+        let _ = proxy.send_event(event);
+    });
 }
 
 fn fetch_bridge(request: &BridgeRequest) -> Result<serde_json::Value, String> {
@@ -1252,13 +1199,12 @@ fn fetch_bridge(request: &BridgeRequest) -> Result<serde_json::Value, String> {
     }
 
     match call.call() {
-        Ok(response) => read_bridge_response(response, request.id.clone()),
+        Ok(response) => read_bridge_response(response),
         Err(ureq::Error::Status(code, response)) => {
             let status_text = response.status_text().to_string();
             let final_url = response.get_url().to_string();
             let body = read_limited_body(response).unwrap_or_default();
             Ok(json!({
-                "id": request.id,
                 "ok": false,
                 "status": code,
                 "statusText": status_text,
@@ -1270,16 +1216,12 @@ fn fetch_bridge(request: &BridgeRequest) -> Result<serde_json::Value, String> {
     }
 }
 
-fn read_bridge_response(
-    response: ureq::Response,
-    id: String,
-) -> Result<serde_json::Value, String> {
+fn read_bridge_response(response: ureq::Response) -> Result<serde_json::Value, String> {
     let status = response.status();
     let status_text = response.status_text().to_string();
     let final_url = response.get_url().to_string();
     let body = read_limited_body(response)?;
     Ok(json!({
-        "id": id,
         "ok": (200..300).contains(&status),
         "status": status,
         "statusText": status_text,
@@ -1377,14 +1319,26 @@ mod tests {
     #[test]
     fn internal_navigation_is_limited_to_max_hosts_over_https() {
         assert!(is_internal_url(&Url::parse("https://web.max.ru/").unwrap()));
-        assert!(is_internal_url(&Url::parse("https://web.max.ru/0").unwrap()));
+        assert!(is_internal_url(
+            &Url::parse("https://web.max.ru/0").unwrap()
+        ));
         assert!(is_internal_url(&Url::parse("https://max.ru/").unwrap()));
-        assert!(is_internal_url(&Url::parse("https://id.max.ru/login").unwrap()));
+        assert!(is_internal_url(
+            &Url::parse("https://id.max.ru/login").unwrap()
+        ));
         assert!(!is_internal_url(&Url::parse("http://web.max.ru/").unwrap()));
-        assert!(!is_internal_url(&Url::parse("https://web.max.ru.evil.example/").unwrap()));
-        assert!(!is_internal_url(&Url::parse("https://evil.example/").unwrap()));
-        assert!(!is_internal_url(&Url::parse("javascript:alert(1)").unwrap()));
-        assert!(!is_internal_url(&Url::parse("file:///C:/Windows/win.ini").unwrap()));
+        assert!(!is_internal_url(
+            &Url::parse("https://web.max.ru.evil.example/").unwrap()
+        ));
+        assert!(!is_internal_url(
+            &Url::parse("https://evil.example/").unwrap()
+        ));
+        assert!(!is_internal_url(
+            &Url::parse("javascript:alert(1)").unwrap()
+        ));
+        assert!(!is_internal_url(
+            &Url::parse("file:///C:/Windows/win.ini").unwrap()
+        ));
     }
 
     fn add_zip_entry(
@@ -1393,8 +1347,8 @@ mod tests {
         data: &[u8],
     ) {
         use std::io::Write;
-        let options = zip::write::FileOptions::default()
-            .compression_method(zip::CompressionMethod::Stored);
+        let options =
+            zip::write::FileOptions::default().compression_method(zip::CompressionMethod::Stored);
         writer.start_file(name, options).unwrap();
         writer.write_all(data).unwrap();
     }
@@ -1436,10 +1390,8 @@ mod tests {
     }
 
     fn unique_test_dir(name: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!(
-            "yemax-update-test-{}-{name}",
-            std::process::id()
-        ));
+        let dir =
+            std::env::temp_dir().join(format!("yemax-update-test-{}-{name}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
         dir

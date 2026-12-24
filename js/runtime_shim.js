@@ -78,6 +78,7 @@ __YEMAX_CONTENT_FNS__;
   }
 
   const nativeCallbacks = new Map();
+  const requestPrefix = Date.now().toString(36) + "-";
   let nativeSeq = 0;
   let nativeWebviewHost = null;
   try {
@@ -113,6 +114,7 @@ __YEMAX_CONTENT_FNS__;
     if (!entry) {
       return;
     }
+    clearTimeout(entry.timeout);
     nativeCallbacks.delete(payload.id);
     if (payload.error) {
       entry.reject(new Error(String(payload.error)));
@@ -123,8 +125,12 @@ __YEMAX_CONTENT_FNS__;
 
   function nativeRequest(kind, data) {
     return new Promise(function (resolve, reject) {
-      const id = 'n' + (++nativeSeq);
-      nativeCallbacks.set(id, { resolve: resolve, reject: reject });
+      const id = requestPrefix + (++nativeSeq);
+      const timeout = setTimeout(function () {
+        nativeCallbacks.delete(id);
+        reject(new Error('YeMax native request timed out'));
+      }, kind === 'install_extension_update' ? 120000 : 30000);
+      nativeCallbacks.set(id, { resolve, reject, timeout });
       try {
         const payload = JSON.stringify(Object.assign({ kind: kind, id: id }, data));
         if (!postNative(payload)) {
@@ -132,6 +138,7 @@ __YEMAX_CONTENT_FNS__;
         }
         DIAG.nativeBridgeReady = true;
       } catch (error) {
+        clearTimeout(timeout);
         nativeCallbacks.delete(id);
         reject(error);
       }
@@ -149,16 +156,13 @@ __YEMAX_CONTENT_FNS__;
       return Promise.resolve();
     }
     return new Promise(function (resolve) {
-      let done = false;
-      const finish = function () {
-        if (done) {
-          return;
-        }
-        done = true;
+      function finish() {
+        clearTimeout(timer);
+        window.removeEventListener('load', finish);
         resolve();
-      };
+      }
+      const timer = setTimeout(finish, 2500);
       window.addEventListener('load', finish, { once: true });
-      setTimeout(finish, 2500);
     });
   }
 
@@ -385,29 +389,25 @@ __YEMAX_CONTENT_FNS__;
   const alarmsOnAlarm = createEvent();
   const alarmTimers = new Map();
 
+  function cancelAlarm(name) {
+    const alarm = alarmTimers.get(name);
+    if (!alarm) return false;
+    clearTimeout(alarm.timeout);
+    return alarmTimers.delete(name);
+  }
+
   function scheduleAlarm(name, scheduledTime, periodInMinutes) {
-    const existing = alarmTimers.get(name);
-    if (existing) {
-      clearTimeout(existing.timeout);
-      if (existing.interval) {
-        clearInterval(existing.interval);
-      }
-    }
+    cancelAlarm(name);
     const delay = Math.max(0, scheduledTime - Date.now());
     const timeout = setTimeout(function () {
-      alarmsOnAlarm._emit({ name: name, scheduledTime: scheduledTime, periodInMinutes: periodInMinutes });
+      alarmTimers.delete(name);
+      if (periodInMinutes > 0) {
+        const next = Date.now() + Math.max(30000, periodInMinutes * 60000);
+        scheduleAlarm(name, next, periodInMinutes);
+      }
+      alarmsOnAlarm._emit({ name, scheduledTime, periodInMinutes });
     }, delay);
-    let interval = null;
-    if (periodInMinutes && periodInMinutes > 0) {
-      interval = setInterval(function () {
-        alarmsOnAlarm._emit({
-          name: name,
-          scheduledTime: Date.now(),
-          periodInMinutes: periodInMinutes
-        });
-      }, Math.max(30000, periodInMinutes * 60000));
-    }
-    alarmTimers.set(name, { timeout: timeout, interval: interval, scheduledTime: scheduledTime, periodInMinutes: periodInMinutes });
+    alarmTimers.set(name, { timeout, scheduledTime, periodInMinutes });
   }
 
   const alarms = {
@@ -417,9 +417,10 @@ __YEMAX_CONTENT_FNS__;
         name = '';
       }
       const options = info || {};
+      const delay = options.delayInMinutes ?? options.periodInMinutes ?? 0;
       const scheduledTime = typeof options.when === 'number'
         ? options.when
-        : Date.now() + (typeof options.delayInMinutes === 'number' ? options.delayInMinutes * 60000 : 0);
+        : Date.now() + delay * 60000;
       scheduleAlarm(name, scheduledTime, typeof options.periodInMinutes === 'number' ? options.periodInMinutes : undefined);
       return deliver(undefined, callback);
     },
@@ -432,18 +433,12 @@ __YEMAX_CONTENT_FNS__;
       } : undefined, callback);
     },
     clear: function (name, callback) {
-      const timer = alarmTimers.get(name);
-      if (timer) {
-        clearTimeout(timer.timeout);
-        if (timer.interval) {
-          clearInterval(timer.interval);
-        }
-        alarmTimers.delete(name);
-      }
-      return deliver(!!timer, callback);
+      return deliver(cancelAlarm(name), callback);
     },
     clearAll: function (callback) {
-      return deliver(true, callback);
+      const hadAlarms = alarmTimers.size > 0;
+      for (const name of alarmTimers.keys()) cancelAlarm(name);
+      return deliver(hadAlarms, callback);
     },
     onAlarm: alarmsOnAlarm
   };
@@ -530,6 +525,7 @@ __YEMAX_CONTENT_FNS__;
 
   function isBlockedUrl(value) {
     const key = String(value);
+    if (key.length > 4096) return computeBlockedUrl(key);
     const cached = blockedUrlCache.get(key);
     if (cached !== undefined) {
       return cached;
@@ -767,13 +763,17 @@ __YEMAX_CONTENT_FNS__;
     let responded = false;
     let asyncPending = false;
     let responseValue;
+    let resolvePending;
+    let responseTimer;
 
     const sendResponse = function (value) {
       if (responded) {
         return;
       }
       responded = true;
+      clearTimeout(responseTimer);
       responseValue = finalizeResponse(value);
+      if (resolvePending) resolvePending(responseValue);
       if (typeof callback === 'function') {
         Promise.resolve().then(function () {
           chromeShim.runtime.lastError = undefined;
@@ -814,21 +814,13 @@ __YEMAX_CONTENT_FNS__;
       return undefined;
     }
 
+    if (responded || !asyncPending) return Promise.resolve(responseValue);
     return new Promise(function (resolve) {
-      if (responded) {
-        resolve(responseValue);
-        return;
-      }
-      const started = Date.now();
-      const poll = setInterval(function () {
-        if (responded) {
-          clearInterval(poll);
-          resolve(responseValue);
-        } else if (Date.now() - started > 60000) {
-          clearInterval(poll);
-          resolve(undefined);
-        }
-      }, 20);
+      resolvePending = resolve;
+      responseTimer = setTimeout(function () {
+        responded = true;
+        resolve(undefined);
+      }, 60000);
     });
   }
 
@@ -936,26 +928,15 @@ __YEMAX_CONTENT_FNS__;
 
   function injectStyles() {
     if (document.getElementById('yemax-extension-styles')) {
-      return true;
+      return;
     }
     const root = document.head || document.documentElement;
-    if (!root) {
-      return false;
-    }
     const style = document.createElement('style');
     style.id = 'yemax-extension-styles';
     style.textContent = (BUNDLE.styles || []).join('\n');
     root.appendChild(style);
-    return true;
   }
-  if (!injectStyles()) {
-    const styleTimer = setInterval(function () {
-      if (injectStyles()) {
-        clearInterval(styleTimer);
-      }
-    }, 1);
-    document.addEventListener('DOMContentLoaded', injectStyles, { once: true });
-  }
+  whenDocumentElementReady(injectStyles);
 
   try {
     __yemaxBackground(
@@ -997,7 +978,8 @@ __YEMAX_CONTENT_FNS__;
       return;
     }
     const eventName = script.runAt === 'document_end' ? 'DOMContentLoaded' : 'load';
-    document.addEventListener(eventName, function () {
+    const target = eventName === 'load' ? window : document;
+    target.addEventListener(eventName, function () {
       runContentScript(script);
     }, { once: true });
   }
@@ -1007,33 +989,12 @@ __YEMAX_CONTENT_FNS__;
       callback();
       return;
     }
-    let finished = false;
-    let observer = null;
-    let timer = null;
-    const finish = function () {
-      if (finished || !document.documentElement) {
-        return;
-      }
-      finished = true;
-      if (observer) {
-        try {
-          observer.disconnect();
-        } catch (error) {
-        }
-      }
-      if (timer) {
-        clearInterval(timer);
-      }
-      document.removeEventListener('DOMContentLoaded', finish);
+    const observer = new MutationObserver(function () {
+      if (!document.documentElement) return;
+      observer.disconnect();
       callback();
-    };
-    try {
-      observer = new MutationObserver(finish);
-      observer.observe(document, { childList: true, subtree: true });
-    } catch (error) {
-    }
-    document.addEventListener('DOMContentLoaded', finish);
-    timer = setInterval(finish, 10);
+    });
+    observer.observe(document, { childList: true });
   }
 
   const contentScripts = __YEMAX_CONTENT_SCRIPTS__ || [];

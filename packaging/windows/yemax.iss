@@ -1,6 +1,4 @@
-﻿; YeMax Desktop - Inno Setup script (Inno Setup 6.3+, tested with 6.5)
-
-#ifndef AppName
+﻿#ifndef AppName
   #define AppName "YeMax"
 #endif
 
