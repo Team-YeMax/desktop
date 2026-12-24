@@ -2,11 +2,7 @@ name: Build YeMax
 
 on:
   push:
-    branches: [main]
-    tags: ['v*']
-  pull_request:
-    branches: [main]
-  workflow_dispatch:
+    tags: ['v[0-9]+.[0-9]+.[0-9]+']
 
 permissions:
   contents: read
@@ -17,6 +13,7 @@ env:
 
 jobs:
   macos-universal:
+    if: github.event.created == true
     name: macOS
     runs-on: macos-15
     steps:
@@ -32,6 +29,14 @@ jobs:
           fi
           git checkout --detach "$GITHUB_SHA"
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+      - name: Check release tag against Cargo.toml
+        shell: bash
+        run: |
+          version=$(sed -n 's/^version = "\([^"]*\)".*/\1/p' Cargo.toml | head -n 1)
+          if [[ "$GITHUB_REF_NAME" != "v$version" ]]; then
+            echo "Expected v$version"
+            exit 1
+          fi
       - name: Fetch pinned YeMax extension
         shell: bash
         run: |
@@ -79,6 +84,7 @@ jobs:
           if-no-files-found: error
 
   windows:
+    if: github.event.created == true
     runs-on: windows-2022
     steps:
       - name: Check out event commit (SHA-256)
@@ -93,6 +99,14 @@ jobs:
           fi
           git checkout --detach "$GITHUB_SHA"
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+      - name: Check release tag against Cargo.toml
+        shell: bash
+        run: |
+          version=$(sed -n 's/^version = "\([^"]*\)".*/\1/p' Cargo.toml | head -n 1)
+          if [[ "$GITHUB_REF_NAME" != "v$version" ]]; then
+            echo "Expected v$version"
+            exit 1
+          fi
       - name: Fetch pinned YeMax extension
         shell: bash
         run: |
@@ -128,8 +142,7 @@ jobs:
           if-no-files-found: error
 
   linux:
-    outputs:
-      tag: ${{ steps.version.outputs.tag }}
+    if: github.event.created == true
     runs-on: ubuntu-24.04
     steps:
       - name: Check out event commit (SHA-256)
@@ -144,6 +157,14 @@ jobs:
           fi
           git checkout --detach "$GITHUB_SHA"
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+      - name: Check release tag against Cargo.toml
+        shell: bash
+        run: |
+          version=$(sed -n 's/^version = "\([^"]*\)".*/\1/p' Cargo.toml | head -n 1)
+          if [[ "$GITHUB_REF_NAME" != "v$version" ]]; then
+            echo "Expected v$version"
+            exit 1
+          fi
       - name: Fetch pinned YeMax extension
         shell: bash
         run: |
@@ -151,14 +172,6 @@ jobs:
           git -C target/web checkout --detach "$(tr -d '\r\n' < web-revision.txt)"
       - uses: dtolnay/rust-toolchain@stable
       - run: sudo apt-get update && sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev libxdo-dev librsvg2-dev patchelf zip
-      - id: version
-        run: |
-          version=$(python3 -c "import tomllib; print(tomllib.load(open('Cargo.toml','rb'))['package']['version'])")
-          echo "tag=v$version" >> "$GITHUB_OUTPUT"
-          if [[ "$GITHUB_REF_TYPE" == tag && "$GITHUB_REF_NAME" != "v$version" ]]; then
-            echo "Expected v$version"
-            exit 1
-          fi
       - run: node --test scripts/runtime-shim.test.cjs
       - run: cargo test --locked
       - run: cargo build --locked --release
@@ -173,11 +186,10 @@ jobs:
           if-no-files-found: error
 
   release:
-    if: github.event_name == 'push'
     concurrency:
-      group: publish-${{ needs.linux.outputs.tag }}
+      group: publish-${{ github.ref_name }}
     env:
-      TAG: ${{ needs.linux.outputs.tag }}
+      TAG: ${{ github.ref_name }}
     needs: [macos-universal, windows, linux]
     runs-on: ubuntu-latest
     permissions:
@@ -197,4 +209,4 @@ jobs:
             exit 0
           fi
           test "$(find dist -type f | wc -l)" -eq 8
-          gh release create "$TAG" dist/* --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "YeMax Desktop $TAG" --generate-notes
+          gh release create "$TAG" dist/* --repo "$GITHUB_REPOSITORY" --verify-tag --title "YeMax Desktop $TAG" --generate-notes
