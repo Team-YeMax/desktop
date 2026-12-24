@@ -1,6 +1,6 @@
 [package]
 name = "yemax-desktop"
-version = "0.1.2"
+version = "0.1.3"
 edition = "2021"
 rust-version = "1.92"
 description = "Fullscreen desktop shell for web.max.ru with the YeMax extension embedded"
@@ -21,6 +21,8 @@ open = "5"
 dirs = "6"
 png = "0.17"
 zip = { version = "0.6.6", default-features = false, features = ["deflate"] }
+tray-icon = { version = "0.29", default-features = false, features = ["ksni"] }
+auto-launch = "0.6.1"
 
 [target.'cfg(not(target_os = "linux"))'.dependencies]
 wry = { version = "0.58.2", features = ["devtools"] }

@@ -1,5 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod tray;
+
 use std::collections::HashMap;
 use std::fs;
 use std::io::Read;
@@ -42,6 +44,8 @@ const WEBVIEW2_BASE_ARGS: &str = "--disable-features=msWebOOUI,msPdfOOUI,msSmart
 
 #[derive(Debug, Clone)]
 enum UserEvent {
+    Tray(String),
+    Unread(bool),
     HttpResponse(String),
     ExtensionUpdateResult { script: String, installed: bool },
 }
@@ -88,9 +92,12 @@ fn run() -> Result<(), String> {
     let event_loop = EventLoopBuilder::<UserEvent>::with_user_event().build();
     let proxy = event_loop.create_proxy();
 
+    let flag = data_dir.join("start-hidden");
+    let start_hidden = flag.is_file() && !std::env::args_os().any(|a| a == "--show");
     let window = WindowBuilder::new()
         .with_title("YeMax")
-        .with_maximized(true)
+        .with_visible(!start_hidden)
+        .with_maximized(!start_hidden)
         .with_inner_size(LogicalSize::new(
             DEFAULT_WINDOW_WIDTH,
             DEFAULT_WINDOW_HEIGHT,
@@ -100,22 +107,24 @@ fn run() -> Result<(), String> {
         .with_window_icon(load_app_icon())
         .build(&event_loop)
         .map_err(|e| format!("window: {e}"))?;
-    window.set_maximized(true);
+    if !start_hidden {
+        window.set_maximized(true);
+    }
 
     let mut web_context = WebContext::new(Some(data_dir.clone()));
 
+    let title_proxy = proxy.clone();
     let ipc_proxy = proxy.clone();
     let ipc_extension_dir = extension_update_dir.clone();
     let mut builder = WebViewBuilder::new_with_web_context(&mut web_context)
         .with_url(APP_URL)
+        .with_document_title_changed_handler(move |title| {
+            let _ = title_proxy.send_event(UserEvent::Unread(tray::has_unread(&title)));
+        })
         .with_background_color(APP_BACKGROUND_COLOR)
         .with_initialization_script(init_script)
         .with_ipc_handler(move |request| {
-            handle_bridge_message(
-                request.body(),
-                ipc_proxy.clone(),
-                ipc_extension_dir.clone(),
-            );
+            handle_bridge_message(request.body(), ipc_proxy.clone(), ipc_extension_dir.clone());
         })
         .with_navigation_handler(|url| handle_navigation(&url))
         .with_new_window_req_handler(|url, _features| {
@@ -160,7 +169,9 @@ fn run() -> Result<(), String> {
         .build(&window)
         .map_err(|e| format!("webview: {e}"))?;
 
-    let _window = window;
+    let mut tray = None;
+    let mut unread = false;
+    let mut first_show = start_hidden;
     let _web_context = web_context;
     let _webview = webview;
     let current_exe = std::env::current_exe().ok();
@@ -174,15 +185,66 @@ fn run() -> Result<(), String> {
         }
         *control_flow = ControlFlow::Wait;
         match event {
+            Event::NewEvents(tao::event::StartCause::Init) => {
+                match tray::Tray::new(proxy.clone(), flag.clone()) {
+                    Ok(mut item) => {
+                        item.update(unread);
+                        tray = Some(item);
+                    }
+                    Err(e) => eprintln!("YeMax tray: {e}"),
+                }
+                if start_hidden && (tray.is_none() || !tray::available()) {
+                    first_show = false;
+                    tray::show(&window);
+                    window.set_maximized(true);
+                }
+            }
             Event::WindowEvent {
                 event: WindowEvent::CloseRequested,
                 ..
             } => {
-                exiting = true;
-                restart_at = None;
-                *control_flow = ControlFlow::Exit;
-                return;
+                if tray.is_some() && tray::available() {
+                    window.set_visible(false);
+                } else {
+                    exiting = true;
+                    *control_flow = ControlFlow::Exit;
+                    return;
+                }
             }
+            #[cfg(target_os = "macos")]
+            Event::Reopen { .. } => tray::show(&window),
+            Event::UserEvent(UserEvent::Unread(value)) => {
+                unread = value;
+                if let Some(item) = &mut tray {
+                    item.update(value);
+                }
+            }
+            Event::UserEvent(UserEvent::Tray(action)) => match action.as_str() {
+                "open" => {
+                    tray::show(&window);
+                    if first_show {
+                        window.set_maximized(true);
+                        first_show = false;
+                    }
+                }
+                "hide" => window.set_visible(false),
+                "quit" => {
+                    exiting = true;
+                    *control_flow = ControlFlow::Exit;
+                    return;
+                }
+                id => {
+                    if let Some(item) = &tray {
+                        if let Err(e) = item.setting(id) {
+                            eprintln!("YeMax startup: {e}");
+                            tray::show(&window);
+                            let _ = _webview.evaluate_script(
+                                "alert('YeMax: не удалось сохранить параметры запуска')",
+                            );
+                        }
+                    }
+                }
+            },
             Event::UserEvent(UserEvent::HttpResponse(script)) => {
                 let _ = _webview.evaluate_script(&script);
             }
@@ -369,6 +431,11 @@ fn http_agent() -> &'static ureq::Agent {
 }
 
 fn load_app_icon() -> Option<Icon> {
+    let (pixels, width, height) = app_pixels()?;
+    Icon::from_rgba(pixels, width, height).ok()
+}
+
+fn app_pixels() -> Option<(Vec<u8>, u32, u32)> {
     let decoder = png::Decoder::new(std::io::Cursor::new(APP_ICON_PNG));
     let mut reader = decoder.read_info().ok()?;
     let mut buffer = vec![0u8; reader.output_buffer_size()];
@@ -377,7 +444,7 @@ fn load_app_icon() -> Option<Icon> {
         return None;
     }
     let pixels = buffer[..info.buffer_size()].to_vec();
-    Icon::from_rgba(pixels, info.width, info.height).ok()
+    Some((pixels, info.width, info.height))
 }
 
 fn is_vk_auth(url: &str) -> bool {

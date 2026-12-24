@@ -48,7 +48,7 @@ Section: net
 Priority: optional
 Architecture: $DEB_ARCH
 Installed-Size: $INSTALLED_SIZE
-Depends: libwebkit2gtk-4.1-0, libgtk-3-0, libc6
+Depends: libwebkit2gtk-4.1-0, libgtk-3-0, libglib2.0-bin, libc6
 Maintainer: $MAINTAINER
 Description: YeMax Desktop - MAX in a dedicated window
  YeMax Desktop opens https://web.max.ru in a dedicated desktop window
