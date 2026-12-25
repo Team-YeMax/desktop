@@ -3515,7 +3515,7 @@ dependencies = [
 
 [[package]]
 name = "yemax-desktop"
-version = "1.0.1"
+version = "1.0.2"
 dependencies = [
  "auto-launch",
  "base64 0.22.1",

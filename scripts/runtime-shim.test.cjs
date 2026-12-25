@@ -135,3 +135,39 @@ test('parallel requests share one load listener and release timers', async () =>
   await Promise.all(requests);
   assert.equal(timers.size, 0);
 });
+
+test('callback replies time out once and only expose lastError during the callback', async () => {
+  const { runtime, timers, fire } = setup();
+  let reply;
+  runtime.onMessage.addListener((message, sender, respond) => {
+    reply = respond;
+    return true;
+  });
+  const calls = [];
+  const completed = new Promise((resolve) => {
+    runtime.sendMessage({}, (value) => {
+      calls.push([value, runtime.lastError?.message]);
+      resolve();
+    });
+  });
+  assert.equal(timers.size, 1);
+  fire();
+  await completed;
+  reply('late');
+  await Promise.resolve();
+  assert.deepEqual(calls, [[undefined, 'Message response timed out.']]);
+  assert.equal(runtime.lastError, undefined);
+  assert.equal(timers.size, 0);
+});
+
+test('first response wins and synchronous replies leave no timer', async () => {
+  const { runtime, timers } = setup();
+  runtime.onMessage.addListener((message, sender, respond) => {
+    respond('first');
+    respond('second');
+    return true;
+  });
+  assert.equal(await runtime.sendMessage({}), 'first');
+  assert.equal(await new Promise(resolve => runtime.sendMessage({}, resolve)), 'first');
+  assert.equal(timers.size, 0);
+});

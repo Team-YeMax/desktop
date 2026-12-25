@@ -46,11 +46,15 @@ const WEBVIEW2_DOWNLOAD_LIMIT: u64 = 20 * 1024 * 1024;
 #[cfg(windows)]
 const WEBVIEW2_BASE_ARGS: &str = "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --autoplay-policy=no-user-gesture-required --disable-background-networking --disable-component-update --disable-sync --no-first-run --disable-default-apps --disable-domain-reliability --disable-client-side-phishing-detection";
 
-#[derive(Debug, Clone)]
+#[derive(Debug)]
 enum UserEvent {
     Tray(String),
     Unread(bool),
-    BridgeResponse { script: String, installed: bool },
+    BridgeResponse {
+        script: String,
+        installed: bool,
+        _slot: Option<RequestSlot>,
+    },
 }
 
 #[derive(Debug, Deserialize)]
@@ -283,7 +287,11 @@ fn run() -> Result<(), String> {
                     }
                 }
             },
-            Event::UserEvent(UserEvent::BridgeResponse { script, installed }) => {
+            Event::UserEvent(UserEvent::BridgeResponse {
+                script,
+                installed,
+                _slot,
+            }) => {
                 let _ = _webview.evaluate_script(&script);
                 if installed && restart_at.is_none() {
                     restart_at = Some(Instant::now() + EXTENSION_UPDATE_RESTART_DELAY);
@@ -666,20 +674,13 @@ fn find_extension_root(staging: &Path) -> Option<PathBuf> {
     if staging.join("manifest.json").is_file() {
         return Some(staging.to_path_buf());
     }
-    let mut dirs: Vec<PathBuf> = fs::read_dir(staging)
+    let mut dirs = fs::read_dir(staging)
         .ok()?
         .filter_map(Result::ok)
         .filter(|entry| entry.file_name() != "__MACOSX")
-        .filter(|entry| entry.file_type().map(|t| t.is_dir()).unwrap_or(false))
-        .map(|entry| entry.path())
-        .collect();
-    if dirs.len() == 1 {
-        let candidate = dirs.remove(0);
-        if candidate.join("manifest.json").is_file() {
-            return Some(candidate);
-        }
-    }
-    None
+        .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_dir()));
+    let candidate = dirs.next()?.path();
+    (dirs.next().is_none() && candidate.join("manifest.json").is_file()).then_some(candidate)
 }
 
 static EXTENSION_UPDATE_LOCK: Mutex<()> = Mutex::new(());
@@ -900,6 +901,7 @@ fn is_allowed_bridge_url(url: &str) -> bool {
 const MAX_BRIDGE_REQUESTS: usize = 8;
 static ACTIVE_REQUESTS: AtomicUsize = AtomicUsize::new(0);
 
+#[derive(Debug)]
 struct RequestSlot;
 
 impl RequestSlot {
@@ -931,12 +933,17 @@ fn send_bridge_response(
     id: String,
     result: Result<serde_json::Value, String>,
     installed: bool,
+    slot: Option<RequestSlot>,
 ) {
     let mut payload = result.unwrap_or_else(|error| json!({ "error": error }));
     payload["id"] = id.into();
     let script =
         format!("window.__YEMAX_NATIVE_DELIVER__ && window.__YEMAX_NATIVE_DELIVER__({payload});");
-    let _ = proxy.send_event(UserEvent::BridgeResponse { script, installed });
+    let _ = proxy.send_event(UserEvent::BridgeResponse {
+        script,
+        installed,
+        _slot: slot,
+    });
 }
 
 fn handle_bridge_message(body: &str, proxy: &EventLoopProxy<UserEvent>, extension_dir: &Path) {
@@ -957,22 +964,22 @@ fn handle_bridge_message(body: &str, proxy: &EventLoopProxy<UserEvent>, extensio
             request.id,
             Err("Desktop bridge is busy".into()),
             false,
+            None,
         );
     };
     let update_dir = update.then(|| extension_dir.to_owned());
     let worker_proxy = proxy.clone();
     let id = request.id.clone();
     let worker = std::thread::Builder::new().spawn(move || {
-        let _slot = slot;
         let result = match update_dir {
             Some(dir) => install_extension_update(&request.url, &dir),
             None => fetch_bridge(&request),
         };
         let installed = update && result.is_ok();
-        send_bridge_response(&worker_proxy, request.id, result, installed);
+        send_bridge_response(&worker_proxy, request.id, result, installed, Some(slot));
     });
     if let Err(error) = worker {
-        send_bridge_response(proxy, id, Err(error.to_string()), false);
+        send_bridge_response(proxy, id, Err(error.to_string()), false, None);
     }
 }
 
@@ -983,26 +990,14 @@ fn fetch_bridge(request: &BridgeRequest) -> Result<serde_json::Value, String> {
 
     let mut call = http_agent().get(&request.url);
     for (name, value) in &request.headers {
-        let lower = name.to_ascii_lowercase();
-        if lower == "accept" || lower == "x-github-api-version" {
+        if name.eq_ignore_ascii_case("accept") || name.eq_ignore_ascii_case("x-github-api-version")
+        {
             call = call.set(name, value);
         }
     }
 
     match call.call() {
-        Ok(response) => read_bridge_response(response),
-        Err(ureq::Error::Status(code, response)) => {
-            let status_text = response.status_text().to_string();
-            let final_url = response.get_url().to_string();
-            let body = read_limited_body(response).unwrap_or_default();
-            Ok(json!({
-                "ok": false,
-                "status": code,
-                "statusText": status_text,
-                "url": final_url,
-                "body": body,
-            }))
-        }
+        Ok(response) | Err(ureq::Error::Status(_, response)) => read_bridge_response(response),
         Err(error) => Err(format!("network request failed: {error}")),
     }
 }
@@ -1011,7 +1006,11 @@ fn read_bridge_response(response: ureq::Response) -> Result<serde_json::Value, S
     let status = response.status();
     let status_text = response.status_text().to_string();
     let final_url = response.get_url().to_string();
-    let body = read_limited_body(response)?;
+    let body = match read_limited_body(response) {
+        Ok(body) => body,
+        Err(_) if status >= 400 => String::new(),
+        Err(error) => return Err(error),
+    };
     let mut payload = json!({
         "ok": (200..300).contains(&status),
         "status": status,
@@ -1238,7 +1237,13 @@ mod tests {
             .map(|_| RequestSlot::acquire().unwrap())
             .collect();
         assert!(RequestSlot::acquire().is_none());
-        slots.pop();
+        let queued = UserEvent::BridgeResponse {
+            script: String::new(),
+            installed: false,
+            _slot: slots.pop(),
+        };
+        assert!(RequestSlot::acquire().is_none());
+        drop(queued);
         assert!(RequestSlot::acquire().is_some());
     }
 

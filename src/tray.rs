@@ -18,19 +18,26 @@ pub struct Tray {
 }
 
 pub fn has_unread(title: &str) -> bool {
-    let title = title.trim().to_lowercase();
+    let title = title.trim_start();
     let number = title.trim_start_matches(['(', '[']);
     let rest = number.trim_start_matches(|c: char| c.is_ascii_digit());
     let digits = &number[..number.len() - rest.len()];
+    if !digits.bytes().any(|b| b != b'0') {
+        return false;
+    }
+
     let suffix = rest.trim_start_matches('+').trim_start();
-    digits.bytes().any(|b| b != b'0')
-        && (suffix.starts_with("непрочитан")
-            || suffix.starts_with("новых сообщ")
-            || suffix.starts_with("новое сообщ")
-            || suffix.starts_with("новых чат")
-            || suffix.starts_with("unread")
-            || suffix.starts_with("new message")
-            || (title.starts_with(['(', '[']) && suffix.starts_with([')', ']'])))
+    if title.starts_with(['(', '[']) && suffix.starts_with([')', ']']) {
+        return true;
+    }
+
+    let suffix = suffix.to_lowercase();
+    suffix.starts_with("непрочитан")
+        || suffix.starts_with("новых сообщ")
+        || suffix.starts_with("новое сообщ")
+        || suffix.starts_with("новых чат")
+        || suffix.starts_with("unread")
+        || suffix.starts_with("new message")
 }
 
 fn startup() -> Option<AutoLaunch> {
@@ -227,6 +234,8 @@ mod tests {
             "(2) MAX",
             "[99+] MAX",
             "8 unread chats",
+            "  2 НЕПРОЧИТАННЫХ чата",
+            "4 New Messages",
         ] {
             assert!(has_unread(title), "{title}");
         }

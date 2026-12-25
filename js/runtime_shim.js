@@ -749,104 +749,61 @@
 
   const runtimeOnMessage = createEvent();
 
-  function sendMessage(message, callback) {
-    if (message && typeof message === 'object' && message.type === 'yemax:apply-update') {
-      const updatePromise = installExtensionUpdate(null).then(
-        function (result) {
-          return { ok: true, version: result && result.version };
-        },
-        function (error) {
-          reportExtensionUpdateError(error);
-          return { ok: false, error: String(error && error.message ? error.message : error) };
-        }
-      );
-      if (typeof callback === 'function') {
-        updatePromise.then(function (result) {
-          chromeShim.runtime.lastError = undefined;
-          try {
-            callback(result);
-          } catch (error) {
-            console.error('[YeMax] sendMessage callback error', error);
-          }
-        });
-        return undefined;
+  function dispatchMessage(message) {
+    return new Promise((resolve) => {
+      let timer;
+      let pending = resolve;
+
+      function finish(value, error) {
+        if (!pending) return;
+        clearTimeout(timer);
+        pending({ value, error });
+        pending = null;
       }
-      return updatePromise;
-    }
 
-    const isUpdateQuery = !!(
-      message &&
-      typeof message === 'object' &&
-      (message.type === 'yemax:get-update-state' || message.type === 'yemax:check-updates')
-    );
-    const finalizeResponse = function (value) {
-      return isUpdateQuery ? enhanceUpdateState(value) : value;
-    };
-
-    const listeners = runtimeOnMessage._emit;
-    let responded = false;
-    let asyncPending = false;
-    let responseValue;
-    let resolvePending;
-    let responseTimer;
-
-    const sendResponse = function (value) {
-      if (responded) {
-        return;
+      const sender = { id: chromeShim.runtime.id, url: location.href };
+      const replies = runtimeOnMessage._emit(message, sender, (value) => finish(value));
+      if (!pending) return;
+      if (replies.includes(true)) {
+        timer = setTimeout(() => finish(undefined, 'Message response timed out.'), 60000);
+      } else {
+        finish(undefined, 'Could not establish connection. Receiving end does not exist.');
       }
-      responded = true;
-      clearTimeout(responseTimer);
-      responseValue = finalizeResponse(value);
-      if (resolvePending) resolvePending(responseValue);
-      if (typeof callback === 'function') {
-        Promise.resolve().then(function () {
-          chromeShim.runtime.lastError = undefined;
-          try {
-            callback(responseValue);
-          } catch (error) {
-            console.error('[YeMax] sendMessage callback error', error);
-          }
-        });
-      }
-    };
-
-    let listenerResults = [];
-    try {
-      listenerResults = listeners(message, { id: chromeShim.runtime.id, url: location.href }, sendResponse);
-    } catch (error) {
-      console.error('[YeMax] message dispatch failed', error);
-    }
-    asyncPending = listenerResults.some(function (result) {
-      return result === true;
     });
+  }
 
-    if (typeof callback === 'function') {
-      if (!asyncPending && !responded) {
-        responded = true;
-        Promise.resolve().then(function () {
-          chromeShim.runtime.lastError = {
-            message: 'Could not establish connection. Receiving end does not exist.',
-          };
-          try {
-            callback(undefined);
-          } catch (error) {
-            console.error('[YeMax] sendMessage callback error', error);
-          }
-          Promise.resolve().then(function () {
-            chromeShim.runtime.lastError = undefined;
-          });
-        });
+  async function messageResult(message) {
+    if (message?.type === 'yemax:apply-update') {
+      try {
+        const result = await installExtensionUpdate(null);
+        return { value: { ok: true, version: result?.version } };
+      } catch (error) {
+        reportExtensionUpdateError(error);
+        return { value: { ok: false, error: String(error?.message || error) } };
       }
-      return undefined;
     }
 
-    if (responded || !asyncPending) return Promise.resolve(responseValue);
-    return new Promise(function (resolve) {
-      resolvePending = resolve;
-      responseTimer = setTimeout(function () {
-        responded = true;
-        resolve(undefined);
-      }, 60000);
+    const reply = await dispatchMessage(message);
+    if (!reply.error && (message?.type === 'yemax:get-update-state' || message?.type === 'yemax:check-updates')) {
+      reply.value = enhanceUpdateState(reply.value);
+    }
+    return reply;
+  }
+
+  function sendMessage(message, callback) {
+    const result = messageResult(message);
+    if (typeof callback !== 'function') {
+      return result.then(({ value }) => value);
+    }
+    result.then(({ value, error }) => {
+      chromeShim.runtime.lastError = error ? { message: error } : undefined;
+      try {
+        callback(value);
+      } catch (callbackError) {
+        console.error('[YeMax] sendMessage callback error', callbackError);
+      } finally {
+        chromeShim.runtime.lastError = undefined;
+      }
     });
   }
 
