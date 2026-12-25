@@ -1,4 +1,3 @@
-# Downloaded tools and local markers
 .cache/
 windows/redist/
 *.tmp

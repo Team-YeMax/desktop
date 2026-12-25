@@ -8,12 +8,17 @@ const source = fs.readFileSync(require.resolve('../js/runtime_shim.js'), 'utf8')
 function setup() {
   const timers = new Map();
   const messages = [];
+  const events = new EventTarget();
   const page = {
+    addEventListener: events.addEventListener.bind(events),
+    removeEventListener: events.removeEventListener.bind(events),
+    dispatchEvent: events.dispatchEvent.bind(events),
+    HTMLElement: class {},
     __YEMAX_BUNDLE__: {},
     __YEMAX_CONTENT_SCRIPTS__: [],
     console,
     URL,
-    navigator: {},
+    navigator: { platform: 'Win32' },
     location: new URL('https://web.max.ru/'),
     document: {
       readyState: 'complete',
@@ -94,5 +99,39 @@ test('runtime replies resolve directly without polling', async () => {
   fire();
   assert.equal(await stalled, undefined);
   reply('late');
+  assert.equal(timers.size, 0);
+});
+
+test('only Shift + right click in an editor bypasses the MAX menu', () => {
+  const { page } = setup();
+  let handled = false;
+  page.addEventListener('contextmenu', () => { handled = true; });
+  for (const shiftKey of [true, false]) {
+    for (const field of ['editable', 'input', 'other']) {
+      const target = new page.HTMLElement();
+      target.isContentEditable = field === 'editable';
+      target.matches = () => field === 'input';
+      const event = new Event('contextmenu', { cancelable: true });
+      event.shiftKey = shiftKey;
+      event.composedPath = () => [target];
+      handled = false;
+      page.dispatchEvent(event);
+      const native = shiftKey && field !== 'other';
+      assert.equal(handled, !native);
+      assert.equal(event.defaultPrevented, !native);
+    }
+  }
+});
+
+test('parallel requests share one load listener and release timers', async () => {
+  const { page, timers, messages } = setup();
+  page.document.readyState = 'loading';
+  const requests = [page.request(), page.request()];
+  assert.equal(timers.size, 1);
+  page.dispatchEvent(new Event('load'));
+  await Promise.resolve();
+  assert.equal(messages.length, 2);
+  for (const { id } of messages) page.__YEMAX_NATIVE_DELIVER__({ id, body: 'ok' });
+  await Promise.all(requests);
   assert.equal(timers.size, 0);
 });

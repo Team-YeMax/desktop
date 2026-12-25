@@ -9,6 +9,7 @@ use std::collections::HashMap;
 use std::fs;
 use std::io::Read;
 use std::path::{Component, Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -49,8 +50,7 @@ const WEBVIEW2_BASE_ARGS: &str = "--disable-features=msWebOOUI,msPdfOOUI,msSmart
 enum UserEvent {
     Tray(String),
     Unread(bool),
-    HttpResponse(String),
-    ExtensionUpdateResult { script: String, installed: bool },
+    BridgeResponse { script: String, installed: bool },
 }
 
 #[derive(Debug, Deserialize)]
@@ -164,7 +164,7 @@ fn run() -> Result<(), String> {
         .with_background_color(APP_BACKGROUND_COLOR)
         .with_initialization_script(init_script)
         .with_ipc_handler(move |request| {
-            handle_bridge_message(request.body(), ipc_proxy.clone(), ipc_extension_dir.clone());
+            handle_bridge_message(request.body(), &ipc_proxy, &ipc_extension_dir);
         })
         .with_navigation_handler(|url| handle_navigation(&url))
         .with_new_window_req_handler(|url, _features| {
@@ -283,10 +283,7 @@ fn run() -> Result<(), String> {
                     }
                 }
             },
-            Event::UserEvent(UserEvent::HttpResponse(script)) => {
-                let _ = _webview.evaluate_script(&script);
-            }
-            Event::UserEvent(UserEvent::ExtensionUpdateResult { script, installed }) => {
+            Event::UserEvent(UserEvent::BridgeResponse { script, installed }) => {
                 let _ = _webview.evaluate_script(&script);
                 if installed && restart_at.is_none() {
                     restart_at = Some(Instant::now() + EXTENSION_UPDATE_RESTART_DELAY);
@@ -565,28 +562,17 @@ fn schedule_relaunch(exe: &Path) {
         .spawn();
 }
 
-fn version_parts(value: &str) -> Vec<u64> {
-    value
-        .trim()
-        .trim_start_matches('v')
-        .split('.')
-        .map(|part| {
-            part.chars()
-                .take_while(|c| c.is_ascii_digit())
-                .collect::<String>()
-                .parse::<u64>()
-                .unwrap_or(0)
-        })
-        .collect()
+fn version_parts(value: &str) -> impl Iterator<Item = u64> + '_ {
+    value.trim().trim_start_matches('v').split('.').map(|part| {
+        let digits = part.bytes().take_while(u8::is_ascii_digit).count();
+        part[..digits].parse().unwrap_or(0)
+    })
 }
 
 fn version_greater(candidate: &str, current: &str) -> bool {
-    let a = version_parts(candidate);
-    let b = version_parts(current);
-    let length = a.len().max(b.len()).max(3);
-    for index in 0..length {
-        let left = *a.get(index).unwrap_or(&0);
-        let right = *b.get(index).unwrap_or(&0);
+    let mut current = version_parts(current);
+    for left in version_parts(candidate) {
+        let right = current.next().unwrap_or(0);
         if left != right {
             return left > right;
         }
@@ -911,7 +897,42 @@ fn is_allowed_bridge_url(url: &str) -> bool {
     )
 }
 
-fn handle_bridge_message(body: &str, proxy: EventLoopProxy<UserEvent>, extension_dir: PathBuf) {
+const MAX_BRIDGE_REQUESTS: usize = 8;
+static ACTIVE_REQUESTS: AtomicUsize = AtomicUsize::new(0);
+
+struct RequestSlot;
+
+impl RequestSlot {
+    fn acquire() -> Option<Self> {
+        ACTIVE_REQUESTS
+            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |count| {
+                (count < MAX_BRIDGE_REQUESTS).then_some(count + 1)
+            })
+            .ok()
+            .map(|_| Self)
+    }
+}
+
+impl Drop for RequestSlot {
+    fn drop(&mut self) {
+        ACTIVE_REQUESTS.fetch_sub(1, Ordering::Relaxed);
+    }
+}
+
+fn send_bridge_response(
+    proxy: &EventLoopProxy<UserEvent>,
+    id: String,
+    result: Result<serde_json::Value, String>,
+    installed: bool,
+) {
+    let mut payload = result.unwrap_or_else(|error| json!({ "error": error }));
+    payload["id"] = id.into();
+    let script =
+        format!("window.__YEMAX_NATIVE_DELIVER__ && window.__YEMAX_NATIVE_DELIVER__({payload});");
+    let _ = proxy.send_event(UserEvent::BridgeResponse { script, installed });
+}
+
+fn handle_bridge_message(body: &str, proxy: &EventLoopProxy<UserEvent>, extension_dir: &Path) {
     let Ok(request) = serde_json::from_str::<BridgeRequest>(body) else {
         return;
     };
@@ -923,25 +944,29 @@ fn handle_bridge_message(body: &str, proxy: EventLoopProxy<UserEvent>, extension
         "install_extension_update" => true,
         _ => return,
     };
-    std::thread::spawn(move || {
-        let result = if update {
-            install_extension_update(&request.url, &extension_dir)
-        } else {
-            fetch_bridge(&request)
+    let Some(slot) = RequestSlot::acquire() else {
+        return send_bridge_response(
+            proxy,
+            request.id,
+            Err("Desktop bridge is busy".into()),
+            false,
+        );
+    };
+    let update_dir = update.then(|| extension_dir.to_owned());
+    let worker_proxy = proxy.clone();
+    let id = request.id.clone();
+    let worker = std::thread::Builder::new().spawn(move || {
+        let _slot = slot;
+        let result = match update_dir {
+            Some(dir) => install_extension_update(&request.url, &dir),
+            None => fetch_bridge(&request),
         };
         let installed = update && result.is_ok();
-        let mut payload = result.unwrap_or_else(|error| json!({ "error": error }));
-        payload["id"] = request.id.into();
-        let script = format!(
-            "window.__YEMAX_NATIVE_DELIVER__ && window.__YEMAX_NATIVE_DELIVER__({payload});"
-        );
-        let event = if update {
-            UserEvent::ExtensionUpdateResult { script, installed }
-        } else {
-            UserEvent::HttpResponse(script)
-        };
-        let _ = proxy.send_event(event);
+        send_bridge_response(&worker_proxy, request.id, result, installed);
     });
+    if let Err(error) = worker {
+        send_bridge_response(proxy, id, Err(error.to_string()), false);
+    }
 }
 
 fn fetch_bridge(request: &BridgeRequest) -> Result<serde_json::Value, String> {
@@ -980,13 +1005,14 @@ fn read_bridge_response(response: ureq::Response) -> Result<serde_json::Value, S
     let status_text = response.status_text().to_string();
     let final_url = response.get_url().to_string();
     let body = read_limited_body(response)?;
-    Ok(json!({
+    let mut payload = json!({
         "ok": (200..300).contains(&status),
         "status": status,
         "statusText": status_text,
         "url": final_url,
-        "body": body,
-    }))
+    });
+    payload["body"] = body.into();
+    Ok(payload)
 }
 
 fn read_limited_body(response: ureq::Response) -> Result<String, String> {
@@ -1197,6 +1223,16 @@ mod tests {
         assert_eq!(read_manifest_version_from_dir(&installed).unwrap(), "0.0.1");
         assert!(!dir.join("yemax-extension-staging").exists());
         fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn bridge_releases_slots_after_work() {
+        let mut slots: Vec<_> = (0..MAX_BRIDGE_REQUESTS)
+            .map(|_| RequestSlot::acquire().unwrap())
+            .collect();
+        assert!(RequestSlot::acquire().is_none());
+        slots.pop();
+        assert!(RequestSlot::acquire().is_some());
     }
 
     #[test]

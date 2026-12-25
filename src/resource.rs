@@ -1,5 +1,6 @@
 use base64::{engine::general_purpose::STANDARD, Engine};
 use serde_json::{json, Value};
+use std::fmt::Write;
 use std::fs;
 use std::path::{Component, Path, PathBuf};
 
@@ -214,11 +215,9 @@ pub fn build_extension_bundle(root: &Path) -> Result<String, String> {
         .and_then(|v| v.as_str())
         .ok_or_else(|| "в manifest.json отсутствует background.service_worker".to_string())?;
     let background_path = safe_join_relative(root, background_rel)?;
-    let background_source = strip_bom(
-        &fs::read_to_string(&background_path)
-            .map_err(|e| format!("не удалось прочитать {}: {e}", background_path.display()))?,
-    )
-    .to_string();
+    let background = fs::read_to_string(&background_path)
+        .map_err(|e| format!("{}: {e}", background_path.display()))?;
+    let background_source = strip_bom(&background);
 
     let resources = load_resources(root, &manifest)?;
     let rulesets = load_rulesets(root, &manifest)?;
@@ -232,33 +231,45 @@ pub fn build_extension_bundle(root: &Path) -> Result<String, String> {
     bundle["rulesets"] = rulesets;
     bundle["content"] = content_entries.into();
     let mut output = String::from("const __YEMAX_BUNDLE__ = ");
-    output.push_str(&bundle.to_string());
+    write!(output, "{bundle}").map_err(|error| error.to_string())?;
     drop(bundle);
     output.push_str(";\nfunction __yemaxBackground(chrome, fetch, setTimeout, clearTimeout, setInterval, clearInterval, console, navigator, location, Response) {\n");
     let import = "importScripts('archive.js');";
     if background_source.contains(import) {
         let archive =
             fs::read_to_string(root.join("archive.js")).map_err(|e| format!("archive.js: {e}"))?;
-        output.push_str(&background_source.replace(import, &archive));
+        let mut sections = background_source.split(import);
+        output.push_str(sections.next().unwrap_or_default());
+        for section in sections {
+            output.push_str(&archive);
+            output.push_str(section);
+        }
     } else {
-        output.push_str(&background_source);
+        output.push_str(background_source);
     }
     output.push_str("\n}\n");
 
-    let mut content_meta = Vec::new();
-    for (index, (id, rel, world, run_at, source)) in embedded_scripts.iter().enumerate() {
+    drop(background);
+    let mut content_meta = Vec::with_capacity(embedded_scripts.len());
+    output.reserve(
+        embedded_scripts
+            .iter()
+            .map(|entry| entry.4.len())
+            .sum::<usize>(),
+    );
+    for (index, (id, rel, world, run_at, source)) in embedded_scripts.into_iter().enumerate() {
         let fn_name = format!("__yemaxContent{index}");
         output.push_str(&format!(
             "function {fn_name}(chrome, fetch, setTimeout, clearTimeout, setInterval, clearInterval, console, Response) {{\n"
         ));
-        output.push_str(strip_bom(source));
+        output.push_str(strip_bom(&source));
         output.push_str("\n}\n");
         content_meta.push(format!(
             "{{ id: {}, name: {}, world: {}, runAt: {}, run: {fn_name} }}",
-            serde_json::to_string(id).map_err(|e| e.to_string())?,
-            serde_json::to_string(rel).map_err(|e| e.to_string())?,
-            serde_json::to_string(world).map_err(|e| e.to_string())?,
-            serde_json::to_string(run_at).map_err(|e| e.to_string())?,
+            serde_json::to_string(&id).map_err(|e| e.to_string())?,
+            serde_json::to_string(&rel).map_err(|e| e.to_string())?,
+            serde_json::to_string(&world).map_err(|e| e.to_string())?,
+            serde_json::to_string(&run_at).map_err(|e| e.to_string())?,
         ));
     }
     output.push_str("const __YEMAX_CONTENT_SCRIPTS__ = [");

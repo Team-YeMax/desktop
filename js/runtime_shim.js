@@ -9,14 +9,16 @@
     return;
   }
 
-  window.addEventListener('contextmenu', (event) => {
+  function openSpellingMenu(event) {
+    if (!event.shiftKey) return;
     const target = event.composedPath()[0];
-    if (event.shiftKey && target instanceof HTMLElement &&
-        (target.isContentEditable || target.matches('textarea:read-write, input:read-write'))) {
+    if (!(target instanceof HTMLElement)) return;
+    if (target.isContentEditable || target.matches('textarea:read-write, input:read-write')) {
       event.stopImmediatePropagation();
     }
-  }, true);
+  }
 
+  window.addEventListener('contextmenu', openSpellingMenu, true);
   if (navigator.platform.startsWith('Win')) {
     window.addEventListener('contextmenu', (event) => event.preventDefault());
   }
@@ -155,21 +157,12 @@
     });
   }
 
-  let extensionPageLoaded = document.readyState === 'complete';
-  if (!extensionPageLoaded) {
-    window.addEventListener(
-      'load',
-      function () {
-        extensionPageLoaded = true;
-      },
-      { once: true }
-    );
-  }
+  let pageReady;
   function whenPageReadyForBackground() {
-    if (extensionPageLoaded || document.readyState === 'complete') {
-      return Promise.resolve();
-    }
-    return new Promise(function (resolve) {
+    if (pageReady) return pageReady;
+    if (document.readyState === 'complete') return Promise.resolve();
+
+    pageReady = new Promise((resolve) => {
       function finish() {
         clearTimeout(timer);
         window.removeEventListener('load', finish);
@@ -178,6 +171,7 @@
       const timer = setTimeout(finish, 2500);
       window.addEventListener('load', finish, { once: true });
     });
+    return pageReady;
   }
 
   function bridgeFetch(input, init) {
