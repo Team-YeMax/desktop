@@ -187,7 +187,7 @@ fn run() -> Result<(), String> {
         use wry::WebViewBuilderExtWindows;
         builder = builder
             .with_browser_extensions_enabled(false)
-            .with_default_context_menus(false)
+            .with_default_context_menus(true)
             .with_browser_accelerator_keys(false)
             .with_additional_browser_args(build_webview2_args(debug_port_from_env().as_deref()));
     }

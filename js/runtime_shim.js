@@ -8,6 +8,19 @@
   if (window.__YEMAX_EXTENSION_BOOTSTRAPPED__) {
     return;
   }
+
+  window.addEventListener('contextmenu', (event) => {
+    const target = event.composedPath()[0];
+    if (event.shiftKey && target instanceof HTMLElement &&
+        (target.isContentEditable || target.matches('textarea:read-write, input:read-write'))) {
+      event.stopImmediatePropagation();
+    }
+  }, true);
+
+  if (navigator.platform.startsWith('Win')) {
+    window.addEventListener('contextmenu', (event) => event.preventDefault());
+  }
+
   try {
     Object.defineProperty(window, '__YEMAX_EXTENSION_BOOTSTRAPPED__', {
       value: true,
