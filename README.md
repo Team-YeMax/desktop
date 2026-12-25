@@ -99,11 +99,11 @@ cargo build --release --locked
 
 Увеличьте версию в [Cargo.toml](Cargo.toml), обновите `Cargo.lock` и отправьте коммит в `main`. Обычный пуш в ветку не запускает сборку. Для выпуска создайте на нужном коммите новый тег вида `vX.Y.Z` и отправьте его на GitHub. Номер после `v` должен совпадать с версией проекта.
 
-Пример для версии `0.1.5`
+Пример для версии `1.0.0`
 
 ```bash
-git tag v0.1.5
-git push origin v0.1.5
+git tag v1.0.0
+git push --atomic origin main refs/tags/v1.0.0
 ```
 
 [GitHub Actions](.github/workflows/build.yml) соберёт и опубликует восемь пакетов в Releases. Перенос или удаление тега не запускает сборочные задания.
