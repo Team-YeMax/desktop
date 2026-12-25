@@ -2,7 +2,7 @@ name: Build YeMax
 
 on:
   push:
-    tags: ['v[0-9]+.[0-9]+.[0-9]+']
+    branches: [main]
 
 permissions:
   contents: read
@@ -12,8 +12,39 @@ env:
   YEMAX_EXTENSION_DIR: ${{ github.workspace }}/target/web
 
 jobs:
+  version:
+    name: Check Desktop version
+    if: github.event.deleted == false
+    runs-on: ubuntu-24.04
+    outputs:
+      tag: ${{ steps.check.outputs.tag }}
+    steps:
+      - name: Check out event commit (SHA-256)
+        shell: bash
+        run: |
+          set -euo pipefail
+          git init --object-format=sha256 .
+          git remote add origin "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git"
+          git fetch --no-tags --depth=1 origin "$GITHUB_REF"
+          if [[ "$(git rev-parse 'FETCH_HEAD^{commit}')" != "$GITHUB_SHA" ]]; then
+            git fetch --no-tags --depth=1 origin "$GITHUB_SHA"
+          fi
+          git checkout --detach "$GITHUB_SHA"
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+      - name: Detect a new release
+        id: check
+        env:
+          BEFORE: ${{ github.event.before }}
+        run: |
+          set -euo pipefail
+          if [[ ! "$BEFORE" =~ ^0+$ ]]; then
+            git fetch --no-tags --depth=1 origin "$BEFORE"
+          fi
+          python3 scripts/release-version.py
+
   macos-universal:
-    if: github.event.created == true
+    needs: version
+    if: needs.version.outputs.tag != ''
     name: macOS
     runs-on: macos-15
     steps:
@@ -29,14 +60,6 @@ jobs:
           fi
           git checkout --detach "$GITHUB_SHA"
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-      - name: Check release tag against Cargo.toml
-        shell: bash
-        run: |
-          version=$(sed -n 's/^version = "\([^"]*\)".*/\1/p' Cargo.toml | head -n 1)
-          if [[ "$GITHUB_REF_NAME" != "v$version" ]]; then
-            echo "Expected v$version"
-            exit 1
-          fi
       - name: Fetch pinned YeMax extension
         shell: bash
         run: |
@@ -84,7 +107,8 @@ jobs:
           if-no-files-found: error
 
   windows:
-    if: github.event.created == true
+    needs: version
+    if: needs.version.outputs.tag != ''
     runs-on: windows-2022
     steps:
       - name: Check out event commit (SHA-256)
@@ -99,14 +123,6 @@ jobs:
           fi
           git checkout --detach "$GITHUB_SHA"
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-      - name: Check release tag against Cargo.toml
-        shell: bash
-        run: |
-          version=$(sed -n 's/^version = "\([^"]*\)".*/\1/p' Cargo.toml | head -n 1)
-          if [[ "$GITHUB_REF_NAME" != "v$version" ]]; then
-            echo "Expected v$version"
-            exit 1
-          fi
       - name: Fetch pinned YeMax extension
         shell: bash
         run: |
@@ -142,7 +158,8 @@ jobs:
           if-no-files-found: error
 
   linux:
-    if: github.event.created == true
+    needs: version
+    if: needs.version.outputs.tag != ''
     runs-on: ubuntu-24.04
     steps:
       - name: Check out event commit (SHA-256)
@@ -157,14 +174,6 @@ jobs:
           fi
           git checkout --detach "$GITHUB_SHA"
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-      - name: Check release tag against Cargo.toml
-        shell: bash
-        run: |
-          version=$(sed -n 's/^version = "\([^"]*\)".*/\1/p' Cargo.toml | head -n 1)
-          if [[ "$GITHUB_REF_NAME" != "v$version" ]]; then
-            echo "Expected v$version"
-            exit 1
-          fi
       - name: Fetch pinned YeMax extension
         shell: bash
         run: |
@@ -187,10 +196,10 @@ jobs:
 
   release:
     concurrency:
-      group: publish-${{ github.ref_name }}
+      group: publish-${{ needs.version.outputs.tag }}
     env:
-      TAG: ${{ github.ref_name }}
-    needs: [macos-universal, windows, linux]
+      TAG: ${{ needs.version.outputs.tag }}
+    needs: [version, macos-universal, windows, linux]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -204,9 +213,14 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
+          refs=$(git ls-remote --tags --refs "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git" "refs/tags/$TAG")
+          if [[ -n "$refs" ]]; then
+            echo "Tag $TAG already exists. Skipping publication."
+            exit 0
+          fi
           if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             echo "Release $TAG already exists. Skipping publication."
             exit 0
           fi
           test "$(find dist -type f | wc -l)" -eq 8
-          gh release create "$TAG" dist/* --repo "$GITHUB_REPOSITORY" --verify-tag --title "YeMax Desktop $TAG" --generate-notes
+          gh release create "$TAG" dist/* --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "YeMax Desktop $TAG" --generate-notes
