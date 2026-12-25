@@ -904,12 +904,19 @@ struct RequestSlot;
 
 impl RequestSlot {
     fn acquire() -> Option<Self> {
-        ACTIVE_REQUESTS
-            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |count| {
-                (count < MAX_BRIDGE_REQUESTS).then_some(count + 1)
-            })
-            .ok()
-            .map(|_| Self)
+        let mut count = ACTIVE_REQUESTS.load(Ordering::Relaxed);
+        while count < MAX_BRIDGE_REQUESTS {
+            match ACTIVE_REQUESTS.compare_exchange_weak(
+                count,
+                count + 1,
+                Ordering::Relaxed,
+                Ordering::Relaxed,
+            ) {
+                Ok(_) => return Some(Self),
+                Err(actual) => count = actual,
+            }
+        }
+        None
     }
 }
 
