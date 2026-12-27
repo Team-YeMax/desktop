@@ -9,7 +9,7 @@ permissions:
 
 env:
   CARGO_TERM_COLOR: always
-  YEMAX_EXTENSION_DIR: ${{ github.workspace }}/target/web
+  YEMAX_EXTENSION_DIR: ${{ github.workspace }}/yemenyu
 
 jobs:
   version:
@@ -60,12 +60,6 @@ jobs:
           fi
           git checkout --detach "$GITHUB_SHA"
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-      - name: Fetch pinned YeMax extension
-        shell: bash
-        run: |
-          git clone https://github.com/Team-YeMax/web.git target/web
-          git -C target/web checkout --detach "$(tr -d '\r\n' < web-revision.txt)"
-
       - name: Install Rust toolchain (arm64 + x86_64)
         uses: dtolnay/rust-toolchain@stable
         with:
@@ -77,8 +71,12 @@ jobs:
           workspaces: ". -> target"
           key: macos-universal
 
+      - name: Fetch and verify pinned YeMax extension
+        shell: bash
+        run: bash scripts/fetch-web.sh
+
       - name: Test
-        run: cargo test --release
+        run: cargo test --locked --release
 
       - name: Build universal binary, DMG and portable zip
         env:
@@ -87,8 +85,8 @@ jobs:
           DIST_DIR: ${{ github.workspace }}/dist
         run: |
           set -euo pipefail
-          cargo build --release --target aarch64-apple-darwin
-          cargo build --release --target x86_64-apple-darwin
+          cargo build --locked --release --target aarch64-apple-darwin
+          cargo build --locked --release --target x86_64-apple-darwin
           lipo -archs "$YEMAX_BIN_ARM64"
           lipo -archs "$YEMAX_BIN_X64"
           bash packaging/build-all.sh dmg portable
@@ -123,11 +121,9 @@ jobs:
           fi
           git checkout --detach "$GITHUB_SHA"
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-      - name: Fetch pinned YeMax extension
+      - name: Fetch and verify pinned YeMax extension
         shell: bash
-        run: |
-          git clone https://github.com/Team-YeMax/web.git target/web
-          git -C target/web checkout --detach "$(tr -d '\r\n' < web-revision.txt)"
+        run: bash scripts/fetch-web.sh
       - uses: dtolnay/rust-toolchain@stable
       - run: |
           dotnet tool install --global wix --version 5.0.2
@@ -174,11 +170,9 @@ jobs:
           fi
           git checkout --detach "$GITHUB_SHA"
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-      - name: Fetch pinned YeMax extension
+      - name: Fetch and verify pinned YeMax extension
         shell: bash
-        run: |
-          git clone https://github.com/Team-YeMax/web.git target/web
-          git -C target/web checkout --detach "$(tr -d '\r\n' < web-revision.txt)"
+        run: bash scripts/fetch-web.sh
       - uses: dtolnay/rust-toolchain@stable
       - run: sudo apt-get update && sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev libxdo-dev librsvg2-dev patchelf zip
       - run: node --test scripts/runtime-shim.test.cjs
