@@ -5,7 +5,7 @@ const vm = require('node:vm');
 
 const source = fs.readFileSync(require.resolve('../js/runtime_shim.js'), 'utf8');
 
-function setup() {
+function setup(overrides = {}) {
   const timers = new Map();
   const messages = [];
   const events = new EventTarget();
@@ -38,6 +38,7 @@ function setup() {
       page.request = () => fetch('https://api.github.com/repos/Team-YeMax/web/releases/latest');
     },
   };
+  Object.assign(page, overrides);
   page.window = page.top = page;
   vm.runInNewContext(source, page);
   function fire() {
@@ -169,5 +170,68 @@ test('first response wins and synchronous replies leave no timer', async () => {
   });
   assert.equal(await runtime.sendMessage({}), 'first');
   assert.equal(await new Promise(resolve => runtime.sendMessage({}, resolve)), 'first');
+  assert.equal(timers.size, 0);
+});
+
+function setupRequests() {
+  class Request extends EventTarget {
+    open(method, url) { this.url = url; }
+    send() { this.sent = true; }
+    abort() { this.sent = false; }
+    setRequestHeader() {}
+  }
+  const rules = ['||tracker.test^', '||stats.test/events'].map((urlFilter) => ({
+    action: { type: 'block' },
+    condition: { urlFilter },
+  }));
+  return setup({
+    Event,
+    XMLHttpRequest: Request,
+    __YEMAX_BUNDLE__: { rulesets: [{ id: 'analytics', rules }] },
+  });
+}
+
+test('host filters respect domain boundaries, paths and live rule changes', async () => {
+  const { page, declarativeNetRequest } = setupRequests();
+  const xhr = new page.XMLHttpRequest();
+  function blocked(url) {
+    xhr.open('GET', url);
+    return xhr.readyState === 1;
+  }
+  assert.equal(blocked('https://cdn.tracker.test/test'), true);
+  assert.equal(blocked('https://nottracker.test/test'), false);
+  assert.equal(blocked('https://stats.test/EVENTS/start?x=1'), true);
+  assert.equal(page.__YEMAX_DESKTOP_DIAG__.blockedSamples.at(-1), 'https://stats.test');
+  assert.equal(blocked('https://stats.test/home'), false);
+  await declarativeNetRequest.updateEnabledRulesets({ disableRulesetIds: ['analytics'] });
+  assert.equal(blocked('https://tracker.test/'), false);
+  await declarativeNetRequest.updateEnabledRulesets({ enableRulesetIds: ['analytics'] });
+  assert.equal(blocked('https://tracker.test/'), true);
+});
+
+test('abort and reuse cancel pending blocked XHR events', () => {
+  const { page, timers, fire } = setupRequests();
+  const xhr = new page.XMLHttpRequest();
+  const events = [];
+  xhr.addEventListener('error', () => events.push('error'));
+  xhr.addEventListener('loadend', () => events.push('loadend'));
+  const start = () => {
+    xhr.open('GET', 'https://tracker.test/');
+    xhr.send();
+    assert.equal(timers.size, 1);
+  };
+  start();
+  xhr.abort();
+  assert.equal(timers.size, 0);
+  start();
+  xhr.open('GET', 'https://allowed.test/');
+  xhr.send();
+  assert.equal(xhr.sent, true);
+  assert.equal(timers.size, 0);
+  assert.deepEqual(events, []);
+  start();
+  fire();
+  assert.equal(xhr.readyState, 4);
+  assert.deepEqual(events, ['error', 'loadend']);
   assert.equal(timers.size, 0);
 });

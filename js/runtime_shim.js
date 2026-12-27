@@ -471,110 +471,58 @@
     onAlarm: alarmsOnAlarm,
   };
 
-  function compileRuleset(entry) {
-    const compiled = [];
-    const rules = Array.isArray(entry.rules) ? entry.rules : [];
-    rules.forEach(function (rule) {
-      if (!rule || !rule.action || rule.action.type !== 'block') {
-        return;
-      }
-      const filter = String((rule.condition && rule.condition.urlFilter) || '');
-      if (filter.indexOf('||') !== 0) {
-        return;
-      }
-      let rest = filter.slice(2);
-      let host = rest;
-      let path = '';
-      const caret = rest.indexOf('^');
-      if (caret >= 0) {
-        rest = rest.slice(0, caret);
-      }
-      const slash = rest.indexOf('/');
-      if (slash >= 0) {
-        host = rest.slice(0, slash);
-        path = rest.slice(slash);
-      } else {
-        host = rest;
-      }
-      host = host.toLowerCase();
-      if (!host) {
-        return;
-      }
-      compiled.push({ host: host, path: path.toLowerCase() });
-    });
-    return { id: String(entry.id), rules: compiled };
-  }
-
-  const compiledRulesets = (Array.isArray(BUNDLE.rulesets) ? BUNDLE.rulesets : []).map(compileRuleset);
   const enabledRulesets = new Set();
-  (Array.isArray(BUNDLE.rulesets) ? BUNDLE.rulesets : []).forEach(function (entry) {
-    if (entry.enabled !== false) {
-      enabledRulesets.add(String(entry.id));
-    }
-  });
+  const rulesByHost = new Map();
 
-  function hostMatches(hostname, suffix) {
-    const host = String(hostname || '').toLowerCase();
-    return host === suffix || host.endsWith('.' + suffix);
-  }
-
-  const blockedUrlCache = new Map();
-
-  function computeBlockedUrl(value) {
-    let parsed;
-    try {
-      parsed = new URL(String(value), location.href);
-    } catch (error) {
-      return false;
+  for (const entry of BUNDLE.rulesets || []) {
+    const id = String(entry.id);
+    if (entry.enabled !== false) enabledRulesets.add(id);
+    for (const rule of entry.rules || []) {
+      const filter = rule?.condition?.urlFilter;
+      if (rule?.action?.type !== 'block' || typeof filter !== 'string' || !filter.startsWith('||')) continue;
+      const pattern = filter.slice(2).split('^', 1)[0].toLowerCase();
+      const slash = pattern.indexOf('/');
+      const host = slash < 0 ? pattern : pattern.slice(0, slash);
+      if (!host) continue;
+      const path = slash < 0 ? '' : pattern.slice(slash);
+      if (!rulesByHost.has(host)) rulesByHost.set(host, []);
+      rulesByHost.get(host).push({ id, path });
     }
-    if (
-      parsed.protocol !== 'http:' &&
-      parsed.protocol !== 'https:' &&
-      parsed.protocol !== 'ws:' &&
-      parsed.protocol !== 'wss:'
-    ) {
-      return false;
-    }
-    const host = parsed.hostname.toLowerCase();
-    const pathname = parsed.pathname.toLowerCase();
-    for (let index = 0; index < compiledRulesets.length; index++) {
-      const ruleset = compiledRulesets[index];
-      if (!enabledRulesets.has(ruleset.id)) {
-        continue;
-      }
-      for (let ruleIndex = 0; ruleIndex < ruleset.rules.length; ruleIndex++) {
-        const rule = ruleset.rules[ruleIndex];
-        if (!hostMatches(host, rule.host)) {
-          continue;
-        }
-        if (rule.path && pathname.indexOf(rule.path) !== 0) {
-          continue;
-        }
-        return true;
-      }
-    }
-    return false;
   }
 
   function isBlockedUrl(value) {
-    const key = String(value);
-    if (key.length > 4096) return computeBlockedUrl(key);
-    const cached = blockedUrlCache.get(key);
-    if (cached !== undefined) {
-      return cached;
+    if (!enabledRulesets.size || !rulesByHost.size) return false;
+    let url;
+    try {
+      url = new URL(value, location.href);
+    } catch {
+      return false;
     }
-    const result = computeBlockedUrl(key);
-    if (blockedUrlCache.size >= 256) {
-      blockedUrlCache.clear();
+    if (!['http:', 'https:', 'ws:', 'wss:'].includes(url.protocol)) return false;
+
+    let host = url.hostname;
+    let pathname;
+    while (host) {
+      const rules = rulesByHost.get(host);
+      if (rules) {
+        for (const rule of rules) {
+          if (!enabledRulesets.has(rule.id)) continue;
+          if (!rule.path) return true;
+          pathname ??= url.pathname.toLowerCase();
+          if (pathname.startsWith(rule.path)) return true;
+        }
+      }
+      const dot = host.indexOf('.');
+      if (dot < 0) break;
+      host = host.slice(dot + 1);
     }
-    blockedUrlCache.set(key, result);
-    return result;
+    return false;
   }
 
   function noteBlocked(url) {
     DIAG.blockedRequests += 1;
     if (DIAG.blockedSamples.length < 20) {
-      DIAG.blockedSamples.push(String(url).slice(0, 200));
+      DIAG.blockedSamples.push(new URL(url, location.href).origin);
     }
   }
 
@@ -592,47 +540,47 @@
   };
 
   if (typeof XMLHttpRequest !== 'undefined' && XMLHttpRequest.prototype) {
-    const nativeOpen = XMLHttpRequest.prototype.open;
-    const nativeSend = XMLHttpRequest.prototype.send;
-    const nativeSetRequestHeader = XMLHttpRequest.prototype.setRequestHeader;
-    XMLHttpRequest.prototype.open = function yemaxDesktopXhrOpen(method, url) {
-      try {
-        delete this.readyState;
-      } catch (error) {}
-      this.__yemaxBlocked = !!url && isBlockedUrl(url);
-      this.__yemaxUrl = String(url || '');
-      if (this.__yemaxBlocked) {
-        noteBlocked(this.__yemaxUrl);
-        try {
-          Object.defineProperty(this, 'readyState', {
-            configurable: true,
-            get: function () {
-              return 1;
-            },
-          });
-        } catch (error) {}
-        return undefined;
-      }
-      return nativeOpen.apply(this, arguments);
+    const prototype = XMLHttpRequest.prototype;
+    const { open, send, abort, setRequestHeader } = prototype;
+    const blocked = new WeakMap();
+
+    function resetBlocked(xhr) {
+      if (!blocked.has(xhr)) return false;
+      clearTimeout(blocked.get(xhr));
+      blocked.delete(xhr);
+      delete xhr.readyState;
+      return true;
+    }
+
+    prototype.open = function (method, url) {
+      resetBlocked(this);
+      if (!url || !isBlockedUrl(url)) return open.apply(this, arguments);
+      abort.call(this);
+      noteBlocked(url);
+      blocked.set(this, undefined);
+      Object.defineProperty(this, 'readyState', { configurable: true, value: 1 });
     };
-    XMLHttpRequest.prototype.setRequestHeader = function yemaxDesktopXhrSetHeader() {
-      if (this.__yemaxBlocked) {
-        return undefined;
-      }
-      return nativeSetRequestHeader.apply(this, arguments);
+
+    prototype.abort = function () {
+      if (!resetBlocked(this)) return abort.call(this);
     };
-    XMLHttpRequest.prototype.send = function yemaxDesktopXhrSend() {
-      if (this.__yemaxBlocked) {
-        const xhr = this;
-        setTimeout(function () {
-          try {
-            xhr.dispatchEvent(new Event('error'));
-            xhr.dispatchEvent(new Event('loadend'));
-          } catch (error) {}
-        }, 0);
-        return undefined;
-      }
-      return nativeSend.apply(this, arguments);
+
+    prototype.setRequestHeader = function () {
+      if (!blocked.has(this)) return setRequestHeader.apply(this, arguments);
+    };
+
+    prototype.send = function () {
+      if (!blocked.has(this)) return send.apply(this, arguments);
+      clearTimeout(blocked.get(this));
+      const timer = setTimeout(() => {
+        Object.defineProperty(this, 'readyState', { configurable: true, value: 4 });
+        this.dispatchEvent(new Event('error'));
+        if (blocked.get(this) === timer) {
+          blocked.set(this, undefined);
+          this.dispatchEvent(new Event('loadend'));
+        }
+      }, 0);
+      blocked.set(this, timer);
     };
   }
 
@@ -873,7 +821,6 @@
         (opts.enableRulesetIds || []).forEach(function (id) {
           enabledRulesets.add(String(id));
         });
-        blockedUrlCache.clear();
         return deliver(undefined, callback);
       },
       updateDynamicRules: function (options, callback) {

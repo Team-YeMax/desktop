@@ -702,7 +702,7 @@ fn find_extension_root(staging: &Path) -> Option<PathBuf> {
 
 static EXTENSION_UPDATE_LOCK: Mutex<()> = Mutex::new(());
 
-fn install_extension_zip(bytes: &[u8], override_dir: &Path) -> Result<String, String> {
+fn install_extension_zip(bytes: Vec<u8>, override_dir: &Path) -> Result<String, String> {
     let parent = override_dir
         .parent()
         .ok_or_else(|| "не удалось определить каталог для обновления расширения".to_string())?;
@@ -718,20 +718,20 @@ fn install_extension_zip(bytes: &[u8], override_dir: &Path) -> Result<String, St
     fs::create_dir(&staging)
         .map_err(|e| format!("не удалось создать {}: {e}", staging.display()))?;
 
-    let result = stage_and_install(bytes, &staging, override_dir, &backup);
+    let extracted = extract_extension_zip(&bytes, &staging);
+    drop(bytes);
+    let result = extracted.and_then(|()| install_staged_extension(&staging, override_dir, &backup));
     if staging.exists() {
         let _ = fs::remove_dir_all(staging);
     }
     result
 }
 
-fn stage_and_install(
-    bytes: &[u8],
+fn install_staged_extension(
     staging: &Path,
     override_dir: &Path,
     backup: &Path,
 ) -> Result<String, String> {
-    extract_extension_zip(bytes, staging)?;
     let root = find_extension_root(staging)
         .ok_or_else(|| "в архиве обновления не найден manifest.json".to_string())?;
     let version = read_manifest_version_from_dir(&root)?;
@@ -840,7 +840,7 @@ fn install_extension_update(url: &str, override_dir: &Path) -> Result<serde_json
         .try_lock()
         .map_err(|_| "обновление расширения уже выполняется".to_string())?;
     let bytes = fetch_extension_update_zip(url)?;
-    let version = install_extension_zip(&bytes, override_dir)?;
+    let version = install_extension_zip(bytes, override_dir)?;
     Ok(json!({"ok": true, "version": version}))
 }
 
@@ -1244,7 +1244,7 @@ mod tests {
         fs::create_dir(&installed).unwrap();
         fs::write(installed.join("manifest.json"), r#"{"version":"0.0.1"}"#).unwrap();
         let same_version = make_extension_zip(EMBEDDED_EXTENSION_VERSION, None);
-        assert!(install_extension_zip(&same_version, &installed).is_err());
+        assert!(install_extension_zip(same_version, &installed).is_err());
         assert_eq!(read_manifest_version_from_dir(&installed).unwrap(), "0.0.1");
         assert!(!dir.join("yemax-extension-staging").exists());
         fs::remove_dir_all(dir).unwrap();
@@ -1313,7 +1313,7 @@ mod tests {
 
         let zip_v1 = make_extension_zip("9999.0.0", None);
         assert_eq!(
-            install_extension_zip(&zip_v1, &override_dir).unwrap(),
+            install_extension_zip(zip_v1.clone(), &override_dir).unwrap(),
             "9999.0.0"
         );
         assert!(override_dir.join("manifest.json").is_file());
@@ -1321,7 +1321,7 @@ mod tests {
         assert!(override_script.contains("\"version\":\"9999.0.0\""));
         assert!(override_script.contains("__yemaxContent0"));
 
-        assert!(install_extension_zip(&zip_v1, &override_dir).is_err());
+        assert!(install_extension_zip(zip_v1, &override_dir).is_err());
         assert!(!override_dir
             .parent()
             .unwrap()
@@ -1330,7 +1330,7 @@ mod tests {
 
         let zip_v2 = make_extension_zip("9999.0.1", None);
         assert_eq!(
-            install_extension_zip(&zip_v2, &override_dir).unwrap(),
+            install_extension_zip(zip_v2, &override_dir).unwrap(),
             "9999.0.1"
         );
         assert!(build_extension_bundle(&override_dir)
@@ -1341,7 +1341,7 @@ mod tests {
         let base_bad = unique_test_dir("traversal");
         let bad_override = base_bad.join("yemax-extension");
         let bad_zip = make_extension_zip("9999.0.0", Some(("../evil.txt", b"bad")));
-        assert!(install_extension_zip(&bad_zip, &bad_override).is_err());
+        assert!(install_extension_zip(bad_zip, &bad_override).is_err());
         assert!(!base_bad.join("evil.txt").exists());
         assert!(!bad_override.exists());
         let _ = fs::remove_dir_all(&base_bad);
