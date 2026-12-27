@@ -181,6 +181,17 @@
     if (method !== 'GET') {
       return Promise.reject(new Error('YeMax desktop bridge allows GET only'));
     }
+    if (url === chromeShim.runtime.getURL('content/addons/runtime.js') && BUNDLE.addonRuntime) {
+      return Promise.resolve(new Response(BUNDLE.addonRuntime));
+    }
+    for (const entry of BUNDLE.rulesets || []) {
+      if (url === chromeShim.runtime.getURL('rules/' + entry.id + '.json')) {
+        return Promise.resolve(new Response(JSON.stringify(entry.rules)));
+      }
+    }
+    if (nativeFetch && /^https:\/\/d\.yemax\.ru\/banners\/[1-9]\d{0,19}$/.test(url)) {
+      return nativeFetch(url, { ...options, credentials: 'omit', redirect: 'error' });
+    }
     if (!/^https:\/\/(hub\.mos\.ru|api\.github\.com)\//.test(url)) {
       return Promise.reject(new Error('YeMax desktop bridge blocked a non-allowlisted URL'));
     }
@@ -812,6 +823,7 @@
   const runtimeOnUpdateAvailable = createEvent();
 
   const chromeShim = {
+    action: { onClicked: createEvent() },
     runtime: {
       id: 'yemax-desktop-embedded',
       lastError: undefined,

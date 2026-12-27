@@ -1213,7 +1213,9 @@ mod tests {
     #[test]
     fn bundled_extension_can_also_be_loaded_as_update() {
         let bundle = build_extension_bundle(Path::new(env!("YEMAX_EXTENSION_DIR"))).unwrap();
-        assert!(!bundle.contains("importScripts('archive.js')"));
+        assert!(!bundle
+            .lines()
+            .any(|line| line.trim_start().starts_with("importScripts(")));
         assert!(bundle.contains("yemax-archive"));
         assert!(bundle == include_str!(concat!(env!("OUT_DIR"), "/extension_bundle.js")));
     }

@@ -128,6 +128,33 @@ fn load_rulesets(root: &Path, manifest: &Value) -> Result<Value, String> {
     Ok(Value::Array(rulesets))
 }
 
+fn append_background(root: &Path, source: &str, output: &mut String) -> Result<(), String> {
+    for line in source.lines() {
+        if let Some(call) = line.trim().strip_prefix("importScripts(") {
+            let paths = call
+                .trim_end_matches(';')
+                .strip_suffix(')')
+                .ok_or_else(|| format!("Unsupported import: {line}"))?;
+            for arg in paths.split(',').map(str::trim) {
+                let rel = arg
+                    .strip_prefix('\'')
+                    .and_then(|s| s.strip_suffix('\''))
+                    .or_else(|| arg.strip_prefix('"').and_then(|s| s.strip_suffix('"')))
+                    .ok_or_else(|| format!("Expected a local script: {arg}"))?;
+                let path = safe_join_relative(root, rel)?;
+                let script =
+                    fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+                output.push_str(strip_bom(&script));
+                output.push_str("\n;\n");
+            }
+        } else {
+            output.push_str(line);
+            output.push('\n');
+        }
+    }
+    Ok(())
+}
+
 pub fn build_extension_bundle(root: &Path) -> Result<String, String> {
     let manifest_path = root.join("manifest.json");
     let raw = fs::read_to_string(&manifest_path)
@@ -225,6 +252,12 @@ pub fn build_extension_bundle(root: &Path) -> Result<String, String> {
         "desktopVersion": env!("CARGO_PKG_VERSION"),
         "host": "https://web.max.ru/",
     });
+    let runtime = root.join("content/addons/runtime.js");
+    if runtime.is_file() {
+        bundle["addonRuntime"] = fs::read_to_string(&runtime)
+            .map_err(|e| format!("{}: {e}", runtime.display()))?
+            .into();
+    }
     bundle["manifest"] = manifest;
     bundle["styles"] = styles.into();
     bundle["resources"] = resources;
@@ -234,19 +267,7 @@ pub fn build_extension_bundle(root: &Path) -> Result<String, String> {
     write!(output, "{bundle}").map_err(|error| error.to_string())?;
     drop(bundle);
     output.push_str(";\nfunction __yemaxBackground(chrome, fetch, setTimeout, clearTimeout, setInterval, clearInterval, console, navigator, location, Response) {\n");
-    let import = "importScripts('archive.js');";
-    if background_source.contains(import) {
-        let archive =
-            fs::read_to_string(root.join("archive.js")).map_err(|e| format!("archive.js: {e}"))?;
-        let mut sections = background_source.split(import);
-        output.push_str(sections.next().unwrap_or_default());
-        for section in sections {
-            output.push_str(&archive);
-            output.push_str(section);
-        }
-    } else {
-        output.push_str(background_source);
-    }
+    append_background(root, background_source, &mut output)?;
     output.push_str("\n}\n");
 
     drop(background);
