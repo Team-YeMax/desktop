@@ -100,6 +100,11 @@ fn acquire_instance() -> std::io::Result<Option<fs::File>> {
 }
 
 fn main() {
+    #[cfg(target_os = "linux")]
+    if std::env::var_os("WEBKIT_DISABLE_DMABUF_RENDERER").is_none() {
+        std::env::set_var("WEBKIT_DISABLE_DMABUF_RENDERER", "1");
+    }
+
     let _instance = match acquire_instance() {
         Ok(Some(file)) => file,
         Ok(None) => return,
@@ -199,13 +204,25 @@ fn run() -> Result<(), String> {
     #[cfg(target_os = "linux")]
     let webview = {
         use tao::platform::unix::WindowExtUnix;
-        use wry::WebViewBuilderExtUnix;
+        use webkit2gtk::{NetworkError, WebViewExt};
+        use wry::{WebViewBuilderExtUnix, WebViewExtUnix};
         let vbox = window
             .default_vbox()
             .ok_or_else(|| "GTK container is unavailable".to_string())?;
-        builder
+        let view = builder
             .build_gtk(vbox)
-            .map_err(|e| format!("webview: {e}"))?
+            .map_err(|e| format!("webview: {e}"))?;
+        view.webview()
+            .connect_load_failed(|webview, _, uri, error| {
+                if !uri.starts_with(APP_URL) || error.matches(NetworkError::Cancelled) {
+                    return false;
+                }
+                let detail = error.message().replace('&', "&amp;").replace('<', "&lt;");
+                let page = include_str!("load-error.html").replace("{detail}", &detail);
+                webview.load_alternate_html(&page, uri, None);
+                true
+            });
+        view
     };
 
     #[cfg(not(target_os = "linux"))]
