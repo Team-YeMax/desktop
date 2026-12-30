@@ -44,7 +44,8 @@ const WEBVIEW2_EVERGREEN_URL: &str = "https://go.microsoft.com/fwlink/p/?LinkId=
 #[cfg(windows)]
 const WEBVIEW2_DOWNLOAD_LIMIT: u64 = 20 * 1024 * 1024;
 #[cfg(windows)]
-const WEBVIEW2_BASE_ARGS: &str = "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --autoplay-policy=no-user-gesture-required --disable-background-networking --disable-component-update --disable-sync --no-first-run --disable-default-apps --disable-domain-reliability --disable-client-side-phishing-detection";
+const WEBVIEW2_BASE_ARGS: &str =
+    "--disable-features=msWebOOUI,msPdfOOUI --autoplay-policy=no-user-gesture-required";
 
 #[derive(Debug)]
 enum UserEvent {
@@ -195,6 +196,7 @@ fn run() -> Result<(), String> {
     {
         use wry::WebViewBuilderExtWindows;
         builder = builder
+            .with_initialization_script(include_str!("../js/windows_media.js"))
             .with_browser_extensions_enabled(false)
             .with_default_context_menus(true)
             .with_browser_accelerator_keys(false)
@@ -1116,7 +1118,8 @@ mod tests {
     #[test]
     fn webview2_args_keep_defaults_and_append_optional_port() {
         let base = build_webview2_args(None);
-        assert!(base.contains("--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection"));
+        assert!(!base.contains("--disable-component-update"));
+        assert!(!base.contains("--disable-background-networking"));
         assert!(base.contains("--autoplay-policy=no-user-gesture-required"));
         assert!(!base.contains("--remote-debugging-port"));
 

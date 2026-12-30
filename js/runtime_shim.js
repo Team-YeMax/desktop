@@ -9,16 +9,26 @@
     return;
   }
 
-  function openSpellingMenu(event) {
-    if (!event.shiftKey) return;
+  function textEditor(event) {
     const target = event.composedPath()[0];
-    if (!(target instanceof HTMLElement)) return;
-    if (target.isContentEditable || target.matches('textarea:read-write, input:read-write')) {
-      event.stopImmediatePropagation();
-    }
+    if (!(target instanceof HTMLElement)) return null;
+    if (target.isContentEditable) return target.closest('[contenteditable]') || target;
+    return target.matches('textarea:read-write, input[type="text"]:read-write, input:not([type]):read-write') ? target : null;
   }
 
-  window.addEventListener('contextmenu', openSpellingMenu, true);
+  window.addEventListener('focusin', (event) => {
+    const editor = textEditor(event);
+    if (editor?.isContentEditable && editor.spellcheck !== true) {
+      editor.spellcheck = true;
+    }
+  }, true);
+
+  for (const type of ['pointerdown', 'mousedown', 'contextmenu']) {
+    window.addEventListener(type, (event) => {
+      if (!event.shiftKey || (type !== 'contextmenu' && event.button !== 2)) return;
+      if (textEditor(event)) event.stopImmediatePropagation();
+    }, true);
+  }
   if (navigator.platform.startsWith('Win')) {
     window.addEventListener('contextmenu', (event) => event.preventDefault());
   }

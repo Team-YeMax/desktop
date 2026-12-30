@@ -110,6 +110,7 @@ test('only Shift + right click in an editor bypasses the MAX menu', () => {
   for (const shiftKey of [true, false]) {
     for (const field of ['editable', 'input', 'other']) {
       const target = new page.HTMLElement();
+      target.closest = () => null;
       target.isContentEditable = field === 'editable';
       target.matches = () => field === 'input';
       const event = new Event('contextmenu', { cancelable: true });
@@ -234,4 +235,97 @@ test('abort and reuse cancel pending blocked XHR events', () => {
   assert.equal(xhr.readyState, 4);
   assert.deepEqual(events, ['error', 'loadend']);
   assert.equal(timers.size, 0);
+});
+
+test('Shift + right button reaches the native editor before MAX handles mouse down', () => {
+  const { page } = setup();
+  const editor = new page.HTMLElement();
+  editor.isContentEditable = true;
+  editor.closest = () => editor;
+  for (const type of ['focusin', 'pointerdown', 'mousedown']) {
+    let handled = false;
+    page.addEventListener(type, () => { handled = true; });
+    const event = Object.assign(new Event(type, { cancelable: true }), {
+      button: 2, shiftKey: true, composedPath: () => [editor],
+    });
+    page.dispatchEvent(event);
+    assert.equal(handled, type === 'focusin');
+    assert.equal(event.defaultPrevented, false);
+    assert.equal(editor.spellcheck, true);
+  }
+});
+
+const mediaSource = fs.readFileSync(require.resolve('../js/windows_media.js'), 'utf8');
+
+function mediaPicker(files, accept = 'video/*') {
+  class HTMLInputElement extends EventTarget {}
+  class DataTransfer {
+    files = [];
+    items = { add: file => this.files.push(file) };
+  }
+  const input = Object.assign(new HTMLInputElement(), { files, accept, type: 'file' });
+  const window = { addEventListener: input.addEventListener.bind(input) };
+  window.top = window;
+  vm.runInNewContext(mediaSource, {
+    window, location: new URL('https://web.max.ru/'), HTMLInputElement, DataTransfer, Event, File, setTimeout, clearTimeout,
+  });
+  return input;
+}
+
+function atom(type, ...parts) {
+  const body = Buffer.concat(parts);
+  const header = Buffer.alloc(8);
+  header.writeUInt32BE(body.length + 8);
+  header.write(type, 4);
+  return Buffer.concat([header, body]);
+}
+
+test('Windows media input moves MP4 metadata and preserves the media chunks', async () => {
+  const header = atom('ftyp', Buffer.from('isom'));
+  const media = atom('mdat', Buffer.from('frame'));
+  const table = Buffer.alloc(12);
+  table.writeUInt32BE(1, 4);
+  table.writeUInt32BE(header.length + 8, 8);
+  const metadata = atom('moov', atom('trak', atom('mdia', atom('minf', atom('stbl', atom('stco', table))))));
+  const file = new File([header, media, metadata], 'clip.MP4', { type: 'application/octet-stream' });
+  const image = new File(['image'], 'photo.jpg');
+  const input = mediaPicker([file, image]);
+  const events = [];
+  for (const name of ['input', 'change']) input.addEventListener(name, () => events.push(name));
+  input.dispatchEvent(new Event('input'));
+  input.dispatchEvent(new Event('change'));
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(events, ['input', 'change']);
+  assert.equal(input.files[1], image);
+  const result = input.files[0];
+  assert.equal(result.type, 'video/mp4');
+  assert.equal(result.name, file.name);
+  assert.equal(result.lastModified, file.lastModified);
+  metadata.writeUInt32BE(header.length + metadata.length + 8, metadata.length - 4);
+  assert.deepEqual(Buffer.from(await result.arrayBuffer()), Buffer.concat([header, metadata, media]));
+});
+
+test('Windows leaves document uploads and unsupported MP4 layouts intact', async () => {
+  const file = new File([atom('ftyp'), atom('moof'), atom('mdat')], 'clip.mp4', { type: 'video/mp4' });
+  for (const accept of ['', 'video/*']) {
+    const input = mediaPicker([file], accept);
+    let count = 0;
+    input.addEventListener('change', () => count++);
+    input.dispatchEvent(new Event('change'));
+    if (!accept) assert.equal(count, 1);
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(count, 1);
+    assert.equal(input.files[0], file);
+  }
+});
+
+test('a later selection supersedes pending MP4 preparation', async () => {
+  const input = mediaPicker([new File([atom('ftyp')], 'old.mp4')]);
+  const names = [];
+  input.addEventListener('change', () => names.push(input.files[0].name));
+  input.dispatchEvent(new Event('input'));
+  input.files = [new File(['photo'], 'new.jpg')];
+  input.dispatchEvent(new Event('change'));
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(names, ['new.jpg']);
 });
